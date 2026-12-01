@@ -46,20 +46,49 @@ try:
     import rclpy
     from rclpy.node import Node
     from std_msgs.msg import String, Header
-    from sensor_msgs.msg import PointCloud2
+    from sensor_msgs.msg import Image, PointCloud2, PointField
     from sensor_msgs_py import point_cloud2 as pc2
 except ImportError:  # pragma: no cover
     rclpy = None
     Node = object  # type: ignore
     String = None  # type: ignore
     Header = None  # type: ignore
+    Image = None  # type: ignore
     PointCloud2 = None  # type: ignore
+    PointField = None  # type: ignore
     pc2 = None  # type: ignore
 
 
 def _l2_normalize(x: np.ndarray, axis: int = -1, eps: float = 1e-12) -> np.ndarray:
     n = np.linalg.norm(x, axis=axis, keepdims=True)
     return x / np.maximum(n, eps)
+
+
+def _box_to_pixels(box, width: int, height: int):
+    """Map a VLM box to pixel xyxy. Accepts normalized 0..1 or pixel / 0..1000."""
+    if not isinstance(box, (list, tuple)) or len(box) != 4:
+        return None
+    try:
+        x1, y1, x2, y2 = (float(v) for v in box)
+    except (TypeError, ValueError):
+        return None
+    peak = max(x1, y1, x2, y2)
+    if peak <= 1.5:
+        pts = (x1 * width, y1 * height, x2 * width, y2 * height)
+    elif peak <= 1000.0 and peak > max(width, height):
+        pts = (x1 / 1000.0 * width, y1 / 1000.0 * height,
+               x2 / 1000.0 * width, y2 / 1000.0 * height)
+    else:
+        pts = (x1, y1, x2, y2)
+    xa, xb = sorted((pts[0], pts[2]))
+    ya, yb = sorted((pts[1], pts[3]))
+    xa = int(np.clip(xa, 0, width - 1))
+    xb = int(np.clip(xb, 0, width - 1))
+    ya = int(np.clip(ya, 0, height - 1))
+    yb = int(np.clip(yb, 0, height - 1))
+    if xb - xa < 2 or yb - ya < 2:
+        return None
+    return xa, ya, xb, yb
 
 
 def _default_local_siglip2() -> Path:
@@ -623,6 +652,28 @@ class StateDbPoller:
         return enqueued
 
 
+
+# SAM3 is text-prompted segmentation: long relational queries ("a box which is
+# under the table next to a toy") produce huge, low-confidence masks. Cut the
+# query down to the head noun phrase for segmentation, keep the full text for
+# retrieval and the VLM.
+_SEG_CUTS = (" which ", " that is ", " that ", " where ", " under ", " below ",
+             " next to ", " close to ", " near ", " beside ", " on the ", " in the ",
+             " to the ", " behind ", " above ")
+
+
+def short_seg_query(query: str) -> str:
+    q = (query or "").strip()
+    low = " " + q.lower() + " "
+    cut = len(q)
+    for token in _SEG_CUTS:
+        i = low.find(token)
+        if i > 0:
+            cut = min(cut, i - 1)
+    q2 = q[:cut].strip(" ,.;")
+    return q2 if len(q2.split()) >= 1 else q
+
+
 class SemanticIndexNode(Node if rclpy else object):
     def __init__(
         self,
@@ -634,6 +685,18 @@ class SemanticIndexNode(Node if rclpy else object):
         min_sam3_score: float = 0.5,
         world_frame: str = "global",
         cloud_topic: str = "semantic_cloud",
+        vlm_backend: str = "qwen",
+        stage1_topk: Optional[int] = None,
+        vlm_workers: int = 4,
+        vlm_server: Optional[str] = None,
+        vlm_model: Optional[str] = None,
+        vlm_api_key: Optional[str] = None,
+        vlm_max_side: int = 1024,
+        vlm_thinking: Optional[bool] = None,
+        seg_query: Optional[str] = None,
+        vlm_log: str = "full",
+        vlm_bbox: bool = True,
+        vlm_bbox_workers: int = 4,
     ):
         if rclpy:
             super().__init__("semantic_index_node")
@@ -657,6 +720,24 @@ class SemanticIndexNode(Node if rclpy else object):
         self.index.start()
         self.poller = StateDbPoller(self.state_db_path, self.images_dir, self.index, log=log)
 
+        # VLM re-ranking (Qwen over vLLM) of SigLIP candidates.
+        self.vlm_backend = (vlm_backend or "none").lower()
+        self.stage1_topk = int(stage1_topk) if stage1_topk else max(int(topk), 15)
+        self.vlm_workers = max(1, int(vlm_workers))
+        self.vlm_server = vlm_server
+        self.vlm_model = vlm_model
+        self.vlm_api_key = vlm_api_key
+        self.vlm_max_side = int(vlm_max_side)
+        self.vlm_thinking = vlm_thinking
+        self.seg_query = seg_query
+        self.vlm_log = (vlm_log or "full").lower()
+        self.vlm_bbox = bool(vlm_bbox)
+        self._last_rerank: dict = {}
+        self.vlm_bbox_workers = max(1, int(vlm_bbox_workers))
+        self._vlm = None
+        self._vlm_tried = False
+        self._vlm_lock = threading.Lock()
+
         # Stage-2 3D localization (SAM3 + IR depth). Loaded lazily on first query.
         self.enable_3d = enable_3d
         self.min_sam3_score = min_sam3_score
@@ -669,12 +750,17 @@ class SemanticIndexNode(Node if rclpy else object):
             self.query_sub = self.create_subscription(String, "semantic_query", self._on_query, 10)
             self.result_pub = self.create_publisher(String, "semantic_result", 10)
             self.cloud_pub = self.create_publisher(PointCloud2, cloud_topic, 1)
+            self.bbox_pub = self.create_publisher(Image, "semantic_bbox", 1)
+            self.sam3_pub = self.create_publisher(Image, "semantic_sam3", 1)
             # Reconcile is cheap (SQLite only): it enqueues encodes and drops culls.
             self.create_timer(0.5, self._on_poll)
             self.create_timer(10.0, self._periodic_save)
             self.get_logger().info(
                 f"Reading committed keyframes state={self.state_db_path} "
-                f"query=semantic_query topk={topk} device={self.index.device} "
+                f"query=semantic_query topk={topk} stage1_topk={self.stage1_topk} "
+                f"vlm={self.vlm_backend} vlm_workers={self.vlm_workers} "
+                f"vlm_server={self.vlm_server or 'env/default'} "
+                f"device={self.index.device} "
                 f"3d={enable_3d} cloud_topic={cloud_topic} frame={world_frame}"
             )
 
@@ -691,17 +777,204 @@ class SemanticIndexNode(Node if rclpy else object):
         query = msg.data.strip()
         if not query:
             return
-        # Answer on the worker thread; publish from the callback.
+        # Over-fetch for the VLM re-ranker; publish from the callback.
         self.index.request_query(
-            query, self.topk, lambda hits, q=query: self._on_query_done(q, hits)
+            query, self.stage1_topk, lambda hits, q=query: self._on_query_done(q, hits)
         )
 
     def _on_query_done(self, query: str, hits: List[Tuple[int, str, float]]) -> None:
-        # 1) retrieval ranking (JSON, no point cloud).
-        self._publish_result(query, hits)
-        # 2) 3D point cloud -> RViz (PointCloud2).
+        # 1) VLM re-rank the over-fetched candidates.
+        final = self._rerank(query, hits)
+        # 2) retrieval ranking (JSON, no point cloud).
+        self._publish_result(query, final)
+        # 3) 3D point cloud -> RViz (PointCloud2).
         if rclpy:
-            self._publish_semantic_cloud(query, hits)
+            self._publish_semantic_cloud(query, final)
+
+    def _ensure_vlm(self):
+        if self.vlm_backend in ("none", "off", ""):
+            return None
+        with self._vlm_lock:
+            if self._vlm_tried:
+                return self._vlm
+            self._vlm_tried = True
+            try:
+                from vlm_client import VLMClient, VLMCfg
+
+                cfg = VLMCfg()
+                if self.vlm_server:
+                    cfg.base_url = self.vlm_server
+                if self.vlm_model:
+                    cfg.model = self.vlm_model
+                if self.vlm_api_key:
+                    cfg.api_key = self.vlm_api_key
+                cfg.max_side = self.vlm_max_side
+                cfg.enable_thinking = self.vlm_thinking
+                if self.vlm_thinking:
+                    cfg.max_tokens = max(cfg.max_tokens, 1024)
+                client = VLMClient(cfg)
+                if not client.health():
+                    self.get_logger().error(
+                        f"Qwen VLM unreachable at {cfg.base_url}; re-rank disabled."
+                    )
+                    self._vlm = None
+                    return None
+                self._vlm = client
+                self.get_logger().info(
+                    f"Qwen VLM ready (server={cfg.base_url} model={cfg.model})"
+                )
+            except Exception as e:  # noqa: BLE001
+                self.get_logger().error(f"VLM unavailable, re-rank disabled: {e}")
+                self._vlm = None
+            return self._vlm
+
+    def _rerank(self, query: str, hits: List[Tuple[int, str, float]]):
+        hits = list(hits)[: self.stage1_topk]
+        vlm = self._ensure_vlm()
+        if vlm is None or not hits:
+            return hits[: self.topk]
+        try:
+            path_map = {int(i): p for i, p, _ in hits}
+            scores = {int(i): float(s) for i, _, s in hits}
+            items = [(int(i), p) for i, p, _ in hits]
+            results = vlm.rerank(query, items, max_workers=self.vlm_workers)
+            # Pure VLM ordering: yes/visibility first, then visibility score.
+            ranked = sorted(results,
+                            key=lambda r: (r["detected"], r["confidence"]),
+                            reverse=True)
+            self._last_rerank = {int(r["image_id"]): r for r in results}
+            self._publish_bbox_image(results, path_map)
+            out = []
+            for r in ranked[: self.topk]:
+                iid = int(r["image_id"])
+                out.append((iid, path_map.get(iid, ""), float(r["confidence"])))
+                bbox = r.get("bbox")
+                box_s = ("none" if not bbox else
+                         f"[{bbox[0]:.2f},{bbox[1]:.2f},{bbox[2]:.2f},{bbox[3]:.2f}]")
+                self.get_logger().info(
+                    f"  vlm id={iid} siglip={scores.get(iid, 0.0):.2f} "
+                    f"det={int(r['detected'])} vis={r['confidence']:.2f} box={box_s} "
+                    f"reply={(r.get('response') or '').strip()[:120]!r}"
+                )
+                if self.vlm_log == "full":
+                    analysis = (r.get("reasoning") or "").strip() or (r.get("response") or "").strip()
+                    if analysis:
+                        text = analysis.replace("\n", "\n      ")
+                        self.get_logger().info(f"    analysis: {text[:4000]}")
+            return out or hits[: self.topk]
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().error(f"VLM re-rank failed, using SigLIP order: {e}")
+            return hits[: self.topk]
+
+    def _publish_bbox_image(self, results: List[dict], path_map: Dict[int, str]) -> None:
+        """Draw each VLM box on its keyframe and publish one strip on /semantic_bbox."""
+        if not rclpy or Image is None or getattr(self, "bbox_pub", None) is None:
+            return
+        try:
+            import cv2
+        except Exception:  # noqa: BLE001
+            self.get_logger().warning("cv2 unavailable; skip /semantic_bbox")
+            return
+        tiles = []
+        for r in results:
+            iid = int(r["image_id"])
+            path = path_map.get(iid, "")
+            if not path or not Path(path).is_file():
+                continue
+            img = cv2.imread(path, cv2.IMREAD_COLOR)
+            if img is None:
+                continue
+            h, w = img.shape[:2]
+            raw = r.get("bbox_raw") or r.get("bbox")
+            px = _box_to_pixels(raw, w, h)
+            normalized = bool(r.get("bbox"))
+            color = (0, 220, 0) if normalized else (0, 165, 255)
+            label = f"id={iid} det={int(bool(r.get('detected')))} {float(r.get('confidence') or 0):.2f}"
+            if px is None:
+                label += " box=none"
+            else:
+                x1, y1, x2, y2 = px
+                cv2.rectangle(img, (x1, y1), (x2, y2), color, 2)
+                label += " norm" if normalized else " px"
+            cv2.rectangle(img, (0, 0), (min(w - 1, 420), 28), (0, 0, 0), -1)
+            cv2.putText(img, label, (6, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 1, cv2.LINE_AA)
+            tiles.append(img)
+        if not tiles:
+            return
+        strip = self._hstrip(tiles)
+        if strip is None:
+            return
+        self._publish_bgr(strip, self.bbox_pub, f"bbox image published on /semantic_bbox ({len(tiles)} frame(s))")
+
+    def _publish_sam3_image(self, per_frame: List[dict], boxes: Dict[int, list]) -> None:
+        """Overlay each SAM3 mask (and the VLM box) and publish /semantic_sam3."""
+        if not rclpy or Image is None or getattr(self, "sam3_pub", None) is None:
+            return
+        try:
+            import cv2
+        except Exception:  # noqa: BLE001
+            self.get_logger().warning("cv2 unavailable; skip /semantic_sam3")
+            return
+        tiles = []
+        for pf in per_frame:
+            path = pf.get("rgb_path") or ""
+            if not path or not Path(path).is_file():
+                continue
+            img = cv2.imread(path, cv2.IMREAD_COLOR)
+            if img is None:
+                continue
+            h, w = img.shape[:2]
+            mask = pf.get("mask")
+            accepted = bool(pf.get("detected"))
+            if mask is not None:
+                m = np.asarray(mask).astype(bool)
+                if m.shape[:2] != (h, w):
+                    m = cv2.resize(m.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
+                color = (0, 220, 0) if accepted else (0, 0, 220)
+                tint = img.copy()
+                tint[m] = color
+                blended = cv2.addWeighted(img, 0.55, tint, 0.45, 0)
+                img[m] = blended[m]
+                contours, _ = cv2.findContours(m.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                cv2.drawContours(img, contours, -1, color, 2)
+            box = boxes.get(int(pf["frame_id"]))
+            px = _box_to_pixels(box, w, h)
+            if px is not None:
+                cv2.rectangle(img, (px[0], px[1]), (px[2], px[3]), (0, 220, 0), 2)
+            label = (f"id={pf['frame_id']} sam3={float(pf.get('sam3_score') or 0):.2f} "
+                     f"{pf.get('seg_mode', '-')} {'ok' if accepted else 'reject'}")
+            cv2.rectangle(img, (0, 0), (min(w - 1, 520), 28), (0, 0, 0), -1)
+            cv2.putText(img, label, (6, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
+                        (0, 220, 0) if accepted else (0, 0, 220), 1, cv2.LINE_AA)
+            tiles.append(img)
+        strip = self._hstrip(tiles)
+        if strip is None:
+            return
+        self._publish_bgr(strip, self.sam3_pub, f"sam3 image published on /semantic_sam3 ({len(tiles)} frame(s))")
+
+    @staticmethod
+    def _hstrip(tiles: List[np.ndarray]):
+        if not tiles:
+            return None
+        import cv2
+        target_h = 360
+        resized = []
+        for im in tiles:
+            s = target_h / float(im.shape[0])
+            resized.append(cv2.resize(im, (max(1, int(im.shape[1] * s)), target_h)))
+        return cv2.hconcat(resized)
+
+    def _publish_bgr(self, strip: np.ndarray, publisher, log_line: str) -> None:
+        msg = Image()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = self.world_frame
+        msg.height, msg.width = strip.shape[:2]
+        msg.encoding = "bgr8"
+        msg.is_bigendian = 0
+        msg.step = msg.width * 3
+        msg.data = np.ascontiguousarray(strip).tobytes()
+        publisher.publish(msg)
+        self.get_logger().info(log_line)
 
     def _publish_result(self, query: str, hits: List[Tuple[int, str, float]]) -> None:
         payload = {
@@ -750,8 +1023,33 @@ class SemanticIndexNode(Node if rclpy else object):
 
             ids = [int(iid) for iid, _, _ in hits]
             scores = {int(iid): float(s) for iid, _, s in hits}
+            seg_text = self.seg_query or short_seg_query(query)
+            # bboxes come from the re-rank call itself: one decision, no contradictions
+            boxes = {}
+            hit_ids = {int(i) for i, _, _ in hits}
+            if self.vlm_bbox:
+                for iid, r in self._last_rerank.items():
+                    if int(iid) in hit_ids and r.get("bbox"):
+                        boxes[int(iid)] = r["bbox"]
+            if boxes:
+                self.get_logger().info("  boxes: " + ", ".join(
+                    f"id={i} [{b[0]:.2f},{b[1]:.2f},{b[2]:.2f},{b[3]:.2f}]"
+                    for i, b in sorted(boxes.items())))
+            else:
+                self.get_logger().warning("  boxes: none (SAM3 will run text-only)")
+            # only frames the VLM stands behind (det) or gave a box for reach 3D
+            if self._last_rerank:
+                keep = [h for h in hits
+                        if self._last_rerank.get(int(h[0]), {}).get("detected")
+                        or int(h[0]) in boxes]
+                if keep:
+                    hits = keep
+                else:
+                    self.get_logger().warning("no frame passed the VLM; publishing empty cloud")
+                    self._publish_cloud_msg(None)
+                    return
             res = localize3d_multi(
-                query,
+                seg_text,
                 ids,
                 self.map_dir,
                 sam3,
@@ -759,35 +1057,66 @@ class SemanticIndexNode(Node if rclpy else object):
                 top_k=self.topk,
                 voxel=0.02,
                 min_sam3_score=self.min_sam3_score,
+                bboxes=boxes,
             )
+            self._publish_sam3_image(res.get("per_frame") or [], boxes)
             self._publish_cloud_msg(res.get("point_cloud"))
             self.get_logger().info(
-                f"cloud query={query!r} frames={res.get('num_frames')} points={res.get('num_points')} "
+                f"cloud query={query!r} seg={seg_text!r} frames={res.get('num_frames')} "
+                f"kept={res.get('kept_frame_ids')} dropped={res.get('dropped_frame_ids')} "
+                f"points={res.get('num_points')} "
                 f"centroid={None if res.get('centroid') is None else res['centroid'].round(3).tolist()}"
             )
             for pf in res.get("per_frame", []):
                 self.get_logger().info(
                     f"  id={pf['frame_id']} rgb={int(pf.get('has_rgb', False))} "
                     f"depth={int(pf.get('has_depth', False))} sam3={pf['sam3_score']:.3f} "
+                    f"seg={pf.get('seg_mode', '-')} in_box={pf.get('box_overlap', 0.0):.2f} "
+                    f"box_iou={pf.get('mask_box_iou', 0.0):.2f} "
                     f"mask_px={pf.get('mask_px', 0)} cloud={0 if pf['point_cloud'] is None else len(pf['point_cloud'])}"
                 )
         except Exception as e:  # noqa: BLE001
             self.get_logger().error(f"3D localization failed: {e}")
 
     def _publish_cloud_msg(self, cloud) -> None:
-        if pc2 is None or self.cloud_pub is None:
+        if pc2 is None or self.cloud_pub is None or PointField is None:
             return
         hdr = Header()
         hdr.stamp = self.get_clock().now().to_msg()
         hdr.frame_id = self.world_frame
-        pts = [] if cloud is None else cloud.astype(np.float32).tolist()
-        msg = pc2.create_cloud_xyz32(hdr, pts)
+
+        # Fixed green color so RViz shows the semantic cloud in green
+        # (Color Transformer = RGB8). Packed rgb as float32 (PCL convention).
+        r, g, b = 0, 255, 0
+        rgb_u32 = np.uint32((r << 16) | (g << 8) | b)
+        rgb_float = float(np.frombuffer(rgb_u32.tobytes(), dtype=np.float32)[0])
+
+        fields = [
+            PointField(name="x", offset=0, datatype=PointField.FLOAT32, count=1),
+            PointField(name="y", offset=4, datatype=PointField.FLOAT32, count=1),
+            PointField(name="z", offset=8, datatype=PointField.FLOAT32, count=1),
+            PointField(name="rgb", offset=12, datatype=PointField.FLOAT32, count=1),
+        ]
+        if cloud is None or len(cloud) == 0:
+            points = []
+        else:
+            xyz = np.asarray(cloud, dtype=np.float32)[:, :3]
+            color = np.full((len(xyz), 1), rgb_float, dtype=np.float32)
+            points = np.hstack([xyz, color]).tolist()
+        msg = pc2.create_cloud(hdr, fields, points)
         self.cloud_pub.publish(msg)
 
     def _periodic_save(self) -> None:
         self.index.save(self.index_dir)
 
     def shutdown(self) -> None:
+        with self._vlm_lock:
+            if self._vlm is not None:
+                try:
+                    self._vlm.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._vlm = None
         self.index.shutdown()
         self.index.save(self.index_dir, force=True)
 
@@ -809,6 +1138,32 @@ def main(argv: Optional[List[str]] = None) -> None:
                         help="reject masks with SAM3 confidence below this")
     parser.add_argument("--cloud-topic", default="semantic_cloud", help="PointCloud2 topic")
     parser.add_argument("--world-frame", default="global", help="PointCloud2 frame_id")
+    parser.add_argument("--vlm-backend", default="qwen", choices=["qwen", "none"],
+                        help="VLM re-ranker: qwen (vLLM server) or none")
+    parser.add_argument("--stage1-topk", type=int, default=0,
+                        help="SigLIP over-fetch before VLM re-rank (0 -> max(topk,15))")
+    parser.add_argument(
+        "--vlm-workers",
+        type=int,
+        default=int(os.environ.get("VSLAM_VLM_WORKERS", "4")),
+        help="Parallel VLM requests during re-rank (default 4)",
+    )
+    parser.add_argument("--vlm-server", default=None,
+                        help="OpenAI-compatible base URL (default env VLM_BASE_URL)")
+    parser.add_argument("--vlm-model", default=None,
+                        help="model name (default env VLM_MODEL)")
+    parser.add_argument("--vlm-api-key", default=None, help="default env VLM_API_KEY")
+    parser.add_argument("--vlm-max-side", type=int, default=1024,
+                        help="long side sent to the VLM (raise for small objects)")
+    parser.add_argument("--vlm-bbox", default="on", choices=["on", "off"],
+                        help="ask the VLM for a bbox and use it to guide SAM3")
+    parser.add_argument("--vlm-bbox-workers", type=int, default=4)
+    parser.add_argument("--vlm-log", default="full", choices=["summary", "full"],
+                        help="full prints each image's VLM analysis/reasoning")
+    parser.add_argument("--seg-query", default="",
+                        help="short noun phrase for SAM3 (default: auto-shortened query)")
+    parser.add_argument("--vlm-think", default="on", choices=["default", "on", "off"],
+                        help="reasoning models (Qwen3/3.5): thinking on (default) or off")
     args, _ = parser.parse_known_args(argv)
 
     if args.query:
@@ -855,6 +1210,18 @@ def main(argv: Optional[List[str]] = None) -> None:
         min_sam3_score=args.min_sam3_score,
         world_frame=args.world_frame,
         cloud_topic=args.cloud_topic,
+        vlm_backend=args.vlm_backend,
+        stage1_topk=(args.stage1_topk or None),
+        vlm_workers=args.vlm_workers,
+        vlm_server=args.vlm_server,
+        vlm_model=args.vlm_model,
+        vlm_api_key=args.vlm_api_key,
+        vlm_max_side=args.vlm_max_side,
+        vlm_thinking=(None if args.vlm_think == 'default' else args.vlm_think == 'on'),
+        seg_query=(args.seg_query or None),
+        vlm_log=args.vlm_log,
+        vlm_bbox=(args.vlm_bbox == 'on'),
+        vlm_bbox_workers=args.vlm_bbox_workers,
     )
     try:
         rclpy.spin(node)

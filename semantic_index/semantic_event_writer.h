@@ -26,10 +26,6 @@ namespace vslam
     /// streams, so 50 ms is safer than the old 10 ms (which dropped frames).
     double color_sync_slop = 0.05;
     int color_buffer_size = 120;
-    /// Local directory under data/models (pre-downloaded). No HF id at runtime.
-    std::string siglip_model =
-        "/home/cyf/vslam_ws/src/vslam/data/models/siglip2-so400m-patch14-384";
-    int topk = 5;
 
     void load(class ConfigReader &reader);
   };

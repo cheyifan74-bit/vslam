@@ -2,7 +2,6 @@
 #define VSLAM_DENSE_MAPPER_DEPTH_ESTIMATOR_H
 
 #include <cstdint>
-#include <deque>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -41,10 +40,6 @@ public:
   /// Filtered depth of the keyframe in the rectified left camera; false if none is left.
   bool build(const StereoKeyframe &keyframe, DepthFrame *frame);
 
-  /// True when the pose is within the skip thresholds of one of the last
-  /// inferred keyframes; otherwise the pose is remembered as inferred.
-  bool similarToRecent(const Rigid &cam_from_world);
-
   /// cam_from_world of the left camera -> of the rectified camera.
   Rigid rectifiedPose(const Rigid &cam_from_world) const;
 
@@ -54,8 +49,6 @@ private:
   const DenseConfig config_;
   StereoRectifier rectifier_;
   S2M2Engine engine_;
-  /// Poses (cam_from_world) of the last inferred keyframes.
-  std::deque<Rigid> recent_inferred_;
 };
 
 } // namespace dense

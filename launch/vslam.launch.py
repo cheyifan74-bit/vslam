@@ -50,6 +50,20 @@ launch_args = [
     # SAM3 3D localization: reject masks with confidence below this (0..1).
     DeclareLaunchArgument("semantic_min_score", default_value="0.5"),
     DeclareLaunchArgument("semantic_cloud_topic", default_value="semantic_cloud"),
+    # VLM re-rank (passed through to semantic_index_node.py).
+    DeclareLaunchArgument("vlm_backend", default_value="qwen",
+                          description="qwen | none"),
+    DeclareLaunchArgument("vlm_server", default_value="http://10.10.110.150:8001/v1",
+                          description="OpenAI-compatible endpoint (Qwen3.5-9B)"),
+    DeclareLaunchArgument("vlm_model", default_value="qwen3.5-9b"),
+    DeclareLaunchArgument("vlm_think", default_value="on",
+                          description="default | on | off"),
+    DeclareLaunchArgument("stage1_topk", default_value="12",
+                          description="SigLIP over-fetch before VLM re-rank"),
+    DeclareLaunchArgument("vlm_workers", default_value="4",
+                          description="Parallel VLM requests"),
+    DeclareLaunchArgument("vlm_bbox", default_value="on",
+                          description="on: pass VLM box to SAM3; off: SAM3 text only"),
 ]
 
 
@@ -115,6 +129,13 @@ def launch_setup(context):
             "--device", LaunchConfiguration("semantic_device"),
             "--min-sam3-score", LaunchConfiguration("semantic_min_score"),
             "--cloud-topic", LaunchConfiguration("semantic_cloud_topic"),
+            "--vlm-backend", LaunchConfiguration("vlm_backend"),
+            "--vlm-server", LaunchConfiguration("vlm_server"),
+            "--vlm-model", LaunchConfiguration("vlm_model"),
+            "--vlm-think", LaunchConfiguration("vlm_think"),
+            "--stage1-topk", LaunchConfiguration("stage1_topk"),
+            "--vlm-workers", LaunchConfiguration("vlm_workers"),
+            "--vlm-bbox", LaunchConfiguration("vlm_bbox"),
         ],
     )
 

@@ -415,6 +415,10 @@ if(VSLAM_ROS_VERSION EQUAL 1)
     scripts/semantic3d/depth_reader.py
     scripts/semantic3d/projection.py
     scripts/semantic3d/model_paths.py
+    scripts/semantic3d/vlm_client.py
+    scripts/semantic3d/grok_rerank.py
+    scripts/semantic3d/test_vlm.py
+    scripts/semantic3d/vlm_probe.py
     DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
   )
 else()
@@ -437,6 +441,10 @@ else()
     scripts/semantic3d/depth_reader.py
     scripts/semantic3d/projection.py
     scripts/semantic3d/model_paths.py
+    scripts/semantic3d/vlm_client.py
+    scripts/semantic3d/grok_rerank.py
+    scripts/semantic3d/test_vlm.py
+    scripts/semantic3d/vlm_probe.py
     DESTINATION lib/${PROJECT_NAME}
   )
 

@@ -50,6 +50,7 @@ def localize3d(
     min_sam3_score: float = 0.5,
     max_points: Optional[int] = None,
     cache_key: Optional[tuple] = None,
+    bbox: Optional[list] = None,
 ) -> dict:
     """One retrieved keyframe -> world-frame 3D point cloud for `query`."""
     map_dir = Path(map_dir)
@@ -63,6 +64,7 @@ def localize3d(
         "query": query, "frame_id": frame_id, "retrieval_score": float(retrieval_score),
         "sam3_score": 0.0, "detected": False, "point_cloud": None, "centroid": None,
         "has_rgb": False, "has_depth": False, "mask_px": 0,
+        "seg_mode": "none", "box_overlap": 0.0, "mask_box_iou": 0.0,
     }
 
     # Find RGB if the exact name wasn't given (state.db uses <id:06d>_<ts>.png).
@@ -75,12 +77,17 @@ def localize3d(
     if rgb is None:
         return out
     out["has_rgb"] = True
+    out["rgb_path"] = str(rgb_path)
 
     # SAM3 text-prompted segmentation on RGB.
-    seg = sam3.segment(rgb, query, cache_key=cache_key or (query, frame_id))
+    seg = sam3.segment(rgb, query, box=bbox, cache_key=cache_key or (query, frame_id))
     mask_rgb = seg["best_mask"]
     out["sam3_score"] = float(seg["best_score"])
     out["mask_px"] = 0 if mask_rgb is None else int(mask_rgb.sum())
+    out["mask"] = mask_rgb
+    out["seg_mode"] = seg.get("mode", "text")
+    out["box_overlap"] = float(seg.get("box_overlap", 0.0))
+    out["mask_box_iou"] = float(seg.get("mask_box_iou", 0.0))
     if mask_rgb is None or out["sam3_score"] < min_sam3_score:
         # No mask, or too low confidence -> reject (avoid projecting background).
         return out
@@ -103,6 +110,77 @@ def localize3d(
     return out
 
 
+def _voxel_keys(cloud: np.ndarray, voxel: float = 0.05) -> set:
+    keys = np.unique(np.floor(np.asarray(cloud) / voxel).astype(np.int64), axis=0)
+    return {tuple(int(v) for v in row) for row in keys}
+
+
+def _clouds_overlap(a: set, b: set) -> bool:
+    """True when the clouds touch, allowing a one-voxel gap (~5 cm)."""
+    if not a or not b:
+        return False
+    small, large = (a, b) if len(a) <= len(b) else (b, a)
+    for x, y, z in small:
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    if (x + dx, y + dy, z + dz) in large:
+                        return True
+    return False
+
+
+def _select_consistent_clouds(per_frame: list) -> tuple:
+    """Fuse only clouds that land on the same object.
+
+    Two keyframes that segment different things produce two separated blobs.
+    Group clouds that overlap in the map, then keep the group with the
+    highest total SAM3 score. A single frame is kept as-is.
+    """
+    indexed = []
+    for i, frame in enumerate(per_frame):
+        cloud = frame.get("point_cloud")
+        if cloud is None or len(cloud) == 0:
+            frame["fused"] = False
+            continue
+        indexed.append(i)
+        frame["fused"] = False
+    if not indexed:
+        return None, [], []
+
+    keys = [_voxel_keys(per_frame[i]["point_cloud"]) for i in indexed]
+    parent = list(range(len(indexed)))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for i in range(len(indexed)):
+        for j in range(i + 1, len(indexed)):
+            if _clouds_overlap(keys[i], keys[j]):
+                parent[find(i)] = find(j)
+
+    groups = {}
+    for i in range(len(indexed)):
+        groups.setdefault(find(i), []).append(i)
+    best = max(
+        groups.values(),
+        key=lambda group: (
+            sum(float(per_frame[indexed[i]].get("sam3_score") or 0.0) for i in group),
+            sum(len(per_frame[indexed[i]]["point_cloud"]) for i in group),
+        ),
+    )
+    kept_idx = [indexed[i] for i in best]
+    dropped_idx = [indexed[i] for i in range(len(indexed)) if i not in best]
+    for i in kept_idx:
+        per_frame[i]["fused"] = True
+    cloud = np.vstack([per_frame[i]["point_cloud"] for i in kept_idx])
+    kept_ids = [int(per_frame[i]["frame_id"]) for i in kept_idx]
+    dropped_ids = [int(per_frame[i]["frame_id"]) for i in dropped_idx]
+    return cloud, kept_ids, dropped_ids
+
+
 def localize3d_multi(
     query: str,
     image_ids,
@@ -114,6 +192,7 @@ def localize3d_multi(
     voxel: float = 0.0,
     depth_range: tuple = (0.1, 20.0),
     min_conf: float = 0.0,
+    bboxes: Optional[dict] = None,
     **kw,
 ) -> dict:
     """Top-K retrieved keyframes -> fused world-frame 3D point cloud."""
@@ -134,18 +213,14 @@ def localize3d_multi(
             query, int(iid), map_dir, sam3, rgb_path=rgb_path,
             retrieval_score=retrieval_scores.get(int(iid), 0.0),
             depth_range=depth_range, min_conf=min_conf,
+            bbox=(bboxes or {}).get(int(iid)),
             **kw,
         )
         per_frame.append(res)
-        if res["point_cloud"] is not None and len(res["point_cloud"]) > 0:
-            clouds.append(res["point_cloud"])
 
-    if not clouds:
-        cloud = None
-    else:
-        cloud = np.vstack(clouds)
-        if voxel > 0:
-            cloud = voxel_downsample(cloud, voxel)
+    cloud, kept_ids, dropped_ids = _select_consistent_clouds(per_frame)
+    if cloud is not None and voxel > 0:
+        cloud = voxel_downsample(cloud, voxel)
 
     return {
         "query": query,
@@ -156,6 +231,8 @@ def localize3d_multi(
             if cloud is not None and len(cloud) else None
         ),
         "num_points": int(len(cloud)) if cloud is not None else 0,
-        "num_frames": len(per_frame),
+        "num_frames": len(kept_ids),
+        "kept_frame_ids": kept_ids,
+        "dropped_frame_ids": dropped_ids,
         "per_frame": per_frame,
     }

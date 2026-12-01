@@ -111,10 +111,6 @@ struct DenseConfig
   /// Blocks whose voxels all lost their weight are freed. A tombstone keeps
   /// their newest keyframe id so an older frame cannot write them back.
   bool free_empty_blocks = true;
-  /// A keyframe within both thresholds of one of the last inferred keyframes
-  /// skips S²M² (its poses and removals still apply). <=0 disables either test.
-  double skip_similar_trans_m = 0.10;
-  double skip_similar_rot_deg = 5.0;
   /// At most this many keyframe images wait for S²M²; the oldest images are
   /// dropped first. Inference also waits while this many depths wait for
   /// fusion. <=0 unlimited.

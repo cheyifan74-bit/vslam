@@ -92,28 +92,6 @@ Rigid DepthEstimator::rectifiedPose(const Rigid &cam_from_world) const
   return out;
 }
 
-bool DepthEstimator::similarToRecent(const Rigid &cam_from_world)
-{
-  if (config_.skip_similar_trans_m <= 0.0 || config_.skip_similar_rot_deg <= 0.0)
-  {
-    return false;
-  }
-  const Rigid &pose = cam_from_world;
-  for (const Rigid &recent : recent_inferred_)
-  {
-    if (!Moved(pose, recent, config_.skip_similar_trans_m, config_.skip_similar_rot_deg))
-    {
-      return true;
-    }
-  }
-  recent_inferred_.push_back(pose);
-  while (recent_inferred_.size() > 8)
-  {
-    recent_inferred_.pop_front();
-  }
-  return false;
-}
-
 bool DepthEstimator::build(const StereoKeyframe &keyframe, DepthFrame *frame)
 {
   if (frame == nullptr || !engine_.ready() || keyframe.left.empty() || keyframe.right.empty())

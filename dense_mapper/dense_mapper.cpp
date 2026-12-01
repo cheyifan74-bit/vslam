@@ -33,8 +33,6 @@ namespace
 struct Job
 {
   bool infer = false;
-  /// Inference skipped: the view was too close to a recently inferred keyframe.
-  bool skipped = false;
   dense::StereoKeyframe keyframe;
   std::vector<uint32_t> removed_ids;
   std::vector<uint32_t> redundant_ids;
@@ -125,12 +123,6 @@ struct DenseMapper::Impl
           job.keyframe.right.release();
         }
       }
-      if (job.infer && estimator.similarToRecent(job.keyframe.cam_from_world))
-      {
-        job.infer = false;
-        job.skipped = true;
-        job.releaseImages();
-      }
       if (job.infer)
       {
         const auto start = Clock::now();
@@ -171,10 +163,10 @@ struct DenseMapper::Impl
     // latency is submit -> applied, including both queues.
     PRINT_INFO("[DENSE]: job image %u build=%.0fms fuse=%.0fms (%d) rebuild=%.0fms publish=%.0fms "
                "apply=%.0fms latency=%.0fms queue=%zu pending=%zu retired=%d moved_submaps=%zu "
-               "skipped=%d dropped=%zu\n",
+               "dropped=%zu\n",
                job.keyframe.image_id, job.build_ms, stats.fuse_ms, stats.fused, stats.rebuild_ms,
                stats.publish_ms, MsSince(start), MsSince(job.submitted), queued, stats.pending,
-               stats.retired, stats.moved_submaps, job.skipped ? 1 : 0, dropped_total);
+               stats.retired, stats.moved_submaps, dropped_total);
   }
 
   void fuseLoop()
@@ -399,8 +391,6 @@ void DenseConfig::load(ConfigReader &reader)
   reader.read("dense_stats_period_s", stats_period_s);
   reader.read("dense_integrate_pixel_stride", integrate_pixel_stride);
   reader.read("dense_free_empty_blocks", free_empty_blocks);
-  reader.read("dense_skip_similar_trans_m", skip_similar_trans_m);
-  reader.read("dense_skip_similar_rot_deg", skip_similar_rot_deg);
   reader.read("dense_max_queue_frames", max_queue_frames);
   reader.read("dense_freeze_idle_s", freeze_idle_s);
   reader.read("dense_replay_budget_ms", replay_budget_ms);

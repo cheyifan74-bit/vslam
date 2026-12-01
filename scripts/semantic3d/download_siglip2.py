@@ -5,7 +5,7 @@ Example:
   python3 scripts/semantic3d/download_siglip2.py
   python3 scripts/semantic3d/download_siglip2.py --out /home/cyf/vslam_ws/src/vslam/data/models/siglip2-so400m-patch14-384
 
-After this finishes, point semantic_siglip_model (or --model) at the local folder.
+After this finishes, pass the folder to semantic_index_node.py as --model.
 The semantic_index_node loads with local_files_only=True and will NOT hit the network.
 """
 
@@ -54,7 +54,7 @@ def main() -> int:
     if not has_config or not has_weight:
         print("[download_siglip2] incomplete snapshot", file=sys.stderr)
         return 2
-    print("[download_siglip2] done. Use this path as semantic_siglip_model / --model:", flush=True)
+    print("[download_siglip2] done. Pass this path to semantic_index_node.py --model:", flush=True)
     print(str(out), flush=True)
     return 0
 

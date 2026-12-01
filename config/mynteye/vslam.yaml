@@ -228,8 +228,6 @@ dense_snapshot_period_s: 30.0       # save TSDF submaps (and on stop) so a resum
 dense_stats_period_s: 10.0          # log volume stats (empty blocks, occupancy, points/block) with a publish; <=0 off
 dense_integrate_pixel_stride: 4      # one candidate-block ray per NxN pixels (auto-capped at far depth); voxels still use every pixel
 dense_free_empty_blocks: true        # free blocks whose voxels all lost weight (a tombstone keeps older frames out)
-dense_skip_similar_trans_m: 0.10     # skip S2M2 for a keyframe within both thresholds of one of the last 8 inferred; <=0 off
-dense_skip_similar_rot_deg: 5.0
 dense_max_queue_frames: 30           # max keyframe images waiting for S2M2 (oldest dropped) / depths waiting for fusion; <=0 unlimited
 dense_freeze_idle_s: 30.0           # submaps unused this long (not the active one) keep only their surface in RAM, voxels go to the snapshot file; <=0 off
 dense_replay_budget_ms: 20.0         # fusion-thread time per job for a submap rebuild (loop correction); the rest continues later; <=0 a whole submap at once
@@ -245,8 +243,6 @@ semantic_enabled: false
 semantic_color_topic: "/camera/color/image_raw"
 semantic_color_sync_slop: 0.05
 semantic_color_buffer_size: 60
-semantic_siglip_model: "/home/cyf/vslam_ws/src/vslam/data/models/siglip2-so400m-patch14-384"
-semantic_topk: 5
 
 # Visualization (RViz / debugging output)
 # Keys that only affect published topics and how often the visualizers

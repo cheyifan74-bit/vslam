@@ -28,8 +28,6 @@ namespace vslam
     reader.read("semantic_color_topic", color_topic);
     reader.read("semantic_color_sync_slop", color_sync_slop);
     reader.read("semantic_color_buffer_size", color_buffer_size);
-    reader.read("semantic_siglip_model", siglip_model);
-    reader.read("semantic_topk", topk);
   }
 
   bool SemanticEventWriter::open(const std::string &semantic_dir)

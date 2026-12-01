@@ -79,6 +79,28 @@ Visualization Manager:
       Unreliable: false
       Value: true
     - Class: rviz_default_plugins/Image
+      Enabled: true
+      Max Value: 1
+      Median window: 5
+      Min Value: 0
+      Name: VLM BBox
+      Normalize Range: true
+      Queue Size: 1
+      Topic: /semantic_bbox
+      Unreliable: false
+      Value: true
+    - Class: rviz_default_plugins/Image
+      Enabled: true
+      Max Value: 1
+      Median window: 5
+      Min Value: 0
+      Name: SAM3 Mask
+      Normalize Range: true
+      Queue Size: 1
+      Topic: /semantic_sam3
+      Unreliable: false
+      Value: true
+    - Class: rviz_default_plugins/Image
       Enabled: false
       Max Value: 1
       Median window: 5

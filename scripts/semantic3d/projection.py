@@ -70,6 +70,44 @@ def project_world_to_pixel(
     return (u, v, z)
 
 
+def _erode_mask(mask: np.ndarray) -> np.ndarray:
+    """Drop a 2px fringe. Boundary pixels mix object and background depth."""
+    import cv2
+
+    m = (np.asarray(mask) > 0).astype(np.uint8)
+    n = int(m.sum())
+    if n < 80:
+        return m.astype(bool)
+    eroded = cv2.erode(m, np.ones((3, 3), np.uint8), iterations=2)
+    kept = int(eroded.sum())
+    if kept < 30 or kept < 0.4 * n:
+        return m.astype(bool)
+    return eroded.astype(bool)
+
+
+def _dominant_depth(zs: np.ndarray, bin_m: float = 0.05, max_span_m: float = 0.8) -> np.ndarray:
+    """Keep the depth mode of the mask and bins that stay attached to it.
+
+    A SAM mask that leaks onto a far wall produces a second depth peak. Those
+    pixels are valid depths, so a 0.1–20 m gate does not remove them.
+    """
+    if zs.size < 30:
+        return np.ones(zs.shape[0], dtype=bool)
+    z0 = float(zs.min())
+    bins = np.floor((zs - z0) / bin_m).astype(np.int32)
+    counts = np.bincount(bins)
+    peak = int(np.argmax(counts))
+    lo = hi = peak
+    need = max(8, int(0.2 * counts[peak]))
+    while lo > 0 and counts[lo - 1] >= need and (hi - (lo - 1) + 1) * bin_m <= max_span_m:
+        lo -= 1
+    while hi + 1 < len(counts) and counts[hi + 1] >= need and ((hi + 1) - lo + 1) * bin_m <= max_span_m:
+        hi += 1
+    lo = max(0, lo - 1)
+    hi = min(len(counts) - 1, hi + 1)
+    return (bins >= lo) & (bins <= hi)
+
+
 def project_mask_to_3d_cloud(
     mask: Optional[np.ndarray],
     depth_m: np.ndarray,
@@ -97,10 +135,10 @@ def project_mask_to_3d_cloud(
     if mask is None:
         ys, xs = np.mgrid[0:h, 0:w].reshape(2, -1)
     else:
-        m = mask
+        m = _erode_mask(mask)
         if m.shape != (h, w):
             raise ValueError(f"mask shape {m.shape} != depth shape {(h, w)}")
-        ys, xs = np.where(m > 0)
+        ys, xs = np.where(m)
     if len(xs) == 0:
         return None
 
@@ -108,6 +146,10 @@ def project_mask_to_3d_cloud(
     valid = (zs > depth_range[0]) & (zs < depth_range[1])
     if conf is not None and min_conf > 0.0:
         valid &= conf[ys, xs] >= min_conf
+    if mask is not None and np.count_nonzero(valid) >= 30:
+        keep = np.zeros(valid.shape, dtype=bool)
+        keep[valid] = _dominant_depth(zs[valid])
+        valid = keep
     if not np.any(valid):
         return None
 

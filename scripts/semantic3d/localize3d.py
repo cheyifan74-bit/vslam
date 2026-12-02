@@ -65,6 +65,7 @@ def localize3d(
         "sam3_score": 0.0, "detected": False, "point_cloud": None, "centroid": None,
         "has_rgb": False, "has_depth": False, "mask_px": 0,
         "seg_mode": "none", "box_overlap": 0.0, "mask_box_iou": 0.0,
+        "verify_ok": False, "mask_image_ratio": 0.0, "mask_box_ratio": 0.0,
     }
 
     # Find RGB if the exact name wasn't given (state.db uses <id:06d>_<ts>.png).
@@ -88,6 +89,10 @@ def localize3d(
     out["seg_mode"] = seg.get("mode", "text")
     out["box_overlap"] = float(seg.get("box_overlap", 0.0))
     out["mask_box_iou"] = float(seg.get("mask_box_iou", 0.0))
+    verify = seg.get("verify") or {}
+    out["verify_ok"] = bool(verify.get("ok", False))
+    out["mask_image_ratio"] = float(verify.get("mask_image_ratio", 0.0))
+    out["mask_box_ratio"] = float(verify.get("mask_box_ratio", 0.0))
     if mask_rgb is None or out["sam3_score"] < min_sam3_score:
         # No mask, or too low confidence -> reject (avoid projecting background).
         return out

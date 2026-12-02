@@ -990,12 +990,27 @@ class SemanticIndexNode(Node if rclpy else object):
                 self._sam3 = None
             return self._sam3
 
+    def _release_sam3(self) -> None:
+        """Unload SAM3 after a query so mapping can use the GPU again."""
+        with self._sam3_lock:
+            segmenter = self._sam3
+            self._sam3 = None
+            self._sam3_tried = False
+        if segmenter is None:
+            return
+        try:
+            segmenter.release()
+            self.get_logger().info("SAM3 released")
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().warning(f"SAM3 release failed: {e}")
+
     def _publish_semantic_cloud(self, query: str, hits: List[Tuple[int, str, float]]) -> None:
         if not self.enable_3d:
             return
         sam3 = self._ensure_sam3()
         if sam3 is None or not hits:
             self._publish_cloud_msg(None)  # clear on no result
+            self._release_sam3()
             return
         try:
             from localize3d import localize3d_multi
@@ -1050,12 +1065,17 @@ class SemanticIndexNode(Node if rclpy else object):
                 self.get_logger().info(
                     f"  id={pf['frame_id']} rgb={int(pf.get('has_rgb', False))} "
                     f"depth={int(pf.get('has_depth', False))} sam3={pf['sam3_score']:.3f} "
-                    f"seg={pf.get('seg_mode', '-')} in_box={pf.get('box_overlap', 0.0):.2f} "
+                    f"seg={pf.get('seg_mode', '-')} verify={int(pf.get('verify_ok', False))} "
+                    f"in_box={pf.get('box_overlap', 0.0):.2f} "
                     f"box_iou={pf.get('mask_box_iou', 0.0):.2f} "
+                    f"mask_img={pf.get('mask_image_ratio', 0.0):.3f} "
+                    f"mask_box={pf.get('mask_box_ratio', 0.0):.2f} "
                     f"mask_px={pf.get('mask_px', 0)} cloud={0 if pf['point_cloud'] is None else len(pf['point_cloud'])}"
                 )
         except Exception as e:  # noqa: BLE001
             self.get_logger().error(f"3D localization failed: {e}")
+        finally:
+            self._release_sam3()
 
     def _publish_cloud_msg(self, cloud) -> None:
         if pc2 is None or self.cloud_pub is None or PointField is None:

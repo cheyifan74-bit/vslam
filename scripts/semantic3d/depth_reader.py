@@ -1,6 +1,6 @@
 """Parse the dense mapper's per-keyframe depth file (DFR2).
 
-Layout (see dense_mapper/frame_store.cpp, kMagic="DFR2", kPoseOffset=12):
+Layout (see dense_mapper/common/frame_store.cpp, kMagic="DFR2", kPoseOffset=12):
   "DFR2" (4)
   image_id    uint32
   flags       uint32

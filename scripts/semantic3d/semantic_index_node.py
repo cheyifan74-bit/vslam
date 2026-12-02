@@ -653,27 +653,6 @@ class StateDbPoller:
 
 
 
-# SAM3 is text-prompted segmentation: long relational queries ("a box which is
-# under the table next to a toy") produce huge, low-confidence masks. Cut the
-# query down to the head noun phrase for segmentation, keep the full text for
-# retrieval and the VLM.
-_SEG_CUTS = (" which ", " that is ", " that ", " where ", " under ", " below ",
-             " next to ", " close to ", " near ", " beside ", " on the ", " in the ",
-             " to the ", " behind ", " above ")
-
-
-def short_seg_query(query: str) -> str:
-    q = (query or "").strip()
-    low = " " + q.lower() + " "
-    cut = len(q)
-    for token in _SEG_CUTS:
-        i = low.find(token)
-        if i > 0:
-            cut = min(cut, i - 1)
-    q2 = q[:cut].strip(" ,.;")
-    return q2 if len(q2.split()) >= 1 else q
-
-
 class SemanticIndexNode(Node if rclpy else object):
     def __init__(
         self,
@@ -1023,7 +1002,7 @@ class SemanticIndexNode(Node if rclpy else object):
 
             ids = [int(iid) for iid, _, _ in hits]
             scores = {int(iid): float(s) for iid, _, s in hits}
-            seg_text = self.seg_query or short_seg_query(query)
+            seg_text = self.seg_query or query.strip()
             # bboxes come from the re-rank call itself: one decision, no contradictions
             boxes = {}
             hit_ids = {int(i) for i, _, _ in hits}

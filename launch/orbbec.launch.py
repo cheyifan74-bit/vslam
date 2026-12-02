@@ -170,6 +170,19 @@ def launch_setup(context):
             "rviz_config": rviz_config,
             "verbosity": LaunchConfiguration("verbosity"),
             "namespace": LaunchConfiguration("namespace"),
+            "dosemantic": LaunchConfiguration("dosemantic"),
+            "map_root": LaunchConfiguration("map_root"),
+            "semantic_device": LaunchConfiguration("semantic_device"),
+            "semantic_topk": LaunchConfiguration("semantic_topk"),
+            "semantic_min_score": LaunchConfiguration("semantic_min_score"),
+            "semantic_cloud_topic": LaunchConfiguration("semantic_cloud_topic"),
+            "vlm_backend": LaunchConfiguration("vlm_backend"),
+            "vlm_server": LaunchConfiguration("vlm_server"),
+            "vlm_model": LaunchConfiguration("vlm_model"),
+            "vlm_think": LaunchConfiguration("vlm_think"),
+            "stage1_topk": LaunchConfiguration("stage1_topk"),
+            "vlm_workers": LaunchConfiguration("vlm_workers"),
+            "vlm_bbox": LaunchConfiguration("vlm_bbox"),
         }.items(),
     )
 
@@ -192,13 +205,30 @@ def generate_launch_description():
         DeclareLaunchArgument("config", default_value="orbbec"),
         DeclareLaunchArgument("camera_name", default_value="camera"),
         DeclareLaunchArgument("namespace", default_value="ov_msckf"),
-        DeclareLaunchArgument("verbosity", default_value="INFO"),
+        DeclareLaunchArgument("verbosity", default_value="WARNING"),
         DeclareLaunchArgument("docam", default_value="true"),
         DeclareLaunchArgument("dovslam", default_value="true"),
         DeclareLaunchArgument("doviz", default_value="true"),
         DeclareLaunchArgument("rviz_config", default_value=""),
-        # 原始 RGB 是否发布 (不影响 VIO 用哪路); 默认关, 给相机发布线程减负
-        DeclareLaunchArgument("color", default_value="false"),
+        # 原始 RGB 是否发布 (不影响 VIO 用哪路); 语义索引需要 true
+        # 默认 true: orbbec/vslam.yaml 已开 semantic_enabled
+        DeclareLaunchArgument("color", default_value="true"),
+        DeclareLaunchArgument("dosemantic", default_value="true"),
+        DeclareLaunchArgument("map_root", default_value="/tmp/vslam_map"),
+        DeclareLaunchArgument("semantic_device", default_value="cpu"),
+        DeclareLaunchArgument("semantic_topk", default_value="5"),
+        # SAM3 3D mask confidence threshold (0..1). Lower = accept weaker masks.
+        DeclareLaunchArgument("semantic_min_score", default_value="0.5"),
+        DeclareLaunchArgument("semantic_cloud_topic", default_value="semantic_cloud"),
+        # VLM re-rank (forwarded to vslam.launch.py → semantic_index_node.py)
+        DeclareLaunchArgument("vlm_backend", default_value="qwen"),
+        DeclareLaunchArgument("vlm_server", default_value="http://10.10.110.150:8001/v1"),
+        DeclareLaunchArgument("vlm_model", default_value="qwen3.5-9b"),
+        DeclareLaunchArgument("vlm_think", default_value="on"),
+        DeclareLaunchArgument("stage1_topk", default_value="12"),
+        DeclareLaunchArgument("vlm_workers", default_value="4"),
+        # on: VLM bbox guides SAM3; off: SAM3 uses the text query only
+        DeclareLaunchArgument("vlm_bbox", default_value="on"),
         # 相机点云 (仅 RViz 查看用)
         DeclareLaunchArgument("pointcloud", default_value="false"),
         # 主动红外激光: off / low / full / interleave(硬件帧交错开/关)

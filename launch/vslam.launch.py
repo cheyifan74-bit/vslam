@@ -38,6 +38,32 @@ launch_args = [
     DeclareLaunchArgument("bag_start", default_value="0"),
     DeclareLaunchArgument("bag_rate", default_value="1.0"),
     DeclareLaunchArgument("bag_delay", default_value="1"),
+    # SigLIP2 semantic indexer (Python). Needs torch + transformers installed.
+    DeclareLaunchArgument("dosemantic", default_value="false"),
+    DeclareLaunchArgument("map_root", default_value="/tmp/vslam_map"),
+    DeclareLaunchArgument(
+        "semantic_model",
+        default_value="/home/cyf/vslam_ws/src/vslam/data/models/siglip2-so400m-patch14-384",
+    ),
+    DeclareLaunchArgument("semantic_topk", default_value="5"),
+    DeclareLaunchArgument("semantic_device", default_value="cpu"),
+    # SAM3 3D localization: reject masks with confidence below this (0..1).
+    DeclareLaunchArgument("semantic_min_score", default_value="0.5"),
+    DeclareLaunchArgument("semantic_cloud_topic", default_value="semantic_cloud"),
+    # VLM re-rank (passed through to semantic_index_node.py).
+    DeclareLaunchArgument("vlm_backend", default_value="qwen",
+                          description="qwen | none"),
+    DeclareLaunchArgument("vlm_server", default_value="http://10.10.110.150:8001/v1",
+                          description="OpenAI-compatible endpoint (Qwen3.5-9B)"),
+    DeclareLaunchArgument("vlm_model", default_value="qwen3.5-9b"),
+    DeclareLaunchArgument("vlm_think", default_value="on",
+                          description="default | on | off"),
+    DeclareLaunchArgument("stage1_topk", default_value="12",
+                          description="SigLIP over-fetch before VLM re-rank"),
+    DeclareLaunchArgument("vlm_workers", default_value="4",
+                          description="Parallel VLM requests"),
+    DeclareLaunchArgument("vlm_bbox", default_value="on",
+                          description="on: pass VLM box to SAM3; off: SAM3 text only"),
 ]
 
 
@@ -87,7 +113,33 @@ def launch_setup(context):
         output="screen",
     )
 
-    return [vslam_node, rviz_node, bag_play]
+    # CPU by default: share the laptop GPU with VSLAM (SIFT/MixVPR/S2M2) without
+    # stalling SigLIP2 inference. Override with semantic_device:=cuda if desired.
+    semantic_node = Node(
+        package="vslam",
+        executable="semantic_index_node.py",
+        name="semantic_index",
+        condition=IfCondition(LaunchConfiguration("dosemantic")),
+        output="screen",
+        emulate_tty=True,
+        arguments=[
+            "--map-root", LaunchConfiguration("map_root"),
+            "--model", LaunchConfiguration("semantic_model"),
+            "--topk", LaunchConfiguration("semantic_topk"),
+            "--device", LaunchConfiguration("semantic_device"),
+            "--min-sam3-score", LaunchConfiguration("semantic_min_score"),
+            "--cloud-topic", LaunchConfiguration("semantic_cloud_topic"),
+            "--vlm-backend", LaunchConfiguration("vlm_backend"),
+            "--vlm-server", LaunchConfiguration("vlm_server"),
+            "--vlm-model", LaunchConfiguration("vlm_model"),
+            "--vlm-think", LaunchConfiguration("vlm_think"),
+            "--stage1-topk", LaunchConfiguration("stage1_topk"),
+            "--vlm-workers", LaunchConfiguration("vlm_workers"),
+            "--vlm-bbox", LaunchConfiguration("vlm_bbox"),
+        ],
+    )
+
+    return [vslam_node, rviz_node, bag_play, semantic_node]
 
 
 def generate_launch_description():

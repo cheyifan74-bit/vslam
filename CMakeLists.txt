@@ -247,20 +247,22 @@ endif()
 
 find_package(OpenMP)
 
-# Dense mapping: stereo depth (S²M²) fused into TSDF submaps.
+# Dense mapping: stereo depth (S²M²) fused into a pluggable map backend (TSDF by default).
 add_library(vslam_dense STATIC
-  dense_mapper/stereo_rectifier.cpp
-  dense_mapper/s2m2_engine.cpp
-  dense_mapper/depth_estimator.cpp
-  dense_mapper/frame_store.cpp
-  dense_mapper/submap.cpp
-  dense_mapper/tsdf_integrator.cpp
-  dense_mapper/surface_extractor.cpp
-  dense_mapper/snapshot_store.cpp
-  dense_mapper/dense_map.cpp
-  dense_mapper/dense_map_rebuild.cpp
-  dense_mapper/dense_map_publish.cpp
-  dense_mapper/dense_map_storage.cpp
+  dense_mapper/frontend/stereo_rectifier.cpp
+  dense_mapper/frontend/s2m2_engine.cpp
+  dense_mapper/frontend/depth_estimator.cpp
+  dense_mapper/common/frame_store.cpp
+  dense_mapper/common/dense_config.cpp
+  dense_mapper/backend/tsdf/submap.cpp
+  dense_mapper/backend/tsdf/tsdf_integrator.cpp
+  dense_mapper/backend/tsdf/surface_extractor.cpp
+  dense_mapper/backend/tsdf/snapshot_store.cpp
+  dense_mapper/backend/tsdf/tsdf_map.cpp
+  dense_mapper/backend/tsdf/tsdf_map_rebuild.cpp
+  dense_mapper/backend/tsdf/tsdf_map_publish.cpp
+  dense_mapper/backend/tsdf/tsdf_map_storage.cpp
+  dense_mapper/backend/map_factory.cpp
   dense_mapper/dense_mapper.cpp
 )
 if(VSLAM_ROS_VERSION EQUAL 1)
@@ -286,7 +288,10 @@ add_executable(vslam_node
   map_manager/map.cpp
   map_manager/map_manager.cpp
   map_manager/image_writer.cpp
+  map_manager/map_store.cpp
   map_manager/colmap_options.cpp
+  semantic_index/color_image_buffer.cpp
+  semantic_index/semantic_event_writer.cpp
   utility/math_utils.cpp
   utility/config_reader.cpp
   visualization/map_snapshot.cpp
@@ -304,6 +309,7 @@ target_link_libraries(vslam_node
   ${Boost_LIBRARIES}
   CUDA::cudart
   ${VSLAM_NVINFER}
+  sqlite3
 )
 
 if(OpenMP_CXX_FOUND)
@@ -403,6 +409,20 @@ if(VSLAM_ROS_VERSION EQUAL 1)
   install(DIRECTORY launch/
     DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/launch
   )
+  install(PROGRAMS
+    scripts/semantic3d/semantic_index_node.py
+    scripts/semantic3d/download_siglip2.py
+    scripts/semantic3d/sam3_segmenter.py
+    scripts/semantic3d/localize3d.py
+    scripts/semantic3d/depth_reader.py
+    scripts/semantic3d/projection.py
+    scripts/semantic3d/model_paths.py
+    scripts/semantic3d/vlm_client.py
+    scripts/semantic3d/grok_rerank.py
+    scripts/semantic3d/test_vlm.py
+    scripts/semantic3d/vlm_probe.py
+    DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
+  )
 else()
   install(TARGETS vslam_node
     RUNTIME DESTINATION lib/${PROJECT_NAME}
@@ -413,6 +433,21 @@ else()
   )
   install(DIRECTORY launch/
     DESTINATION share/${PROJECT_NAME}/launch
+  )
+
+  install(PROGRAMS
+    scripts/semantic3d/semantic_index_node.py
+    scripts/semantic3d/download_siglip2.py
+    scripts/semantic3d/sam3_segmenter.py
+    scripts/semantic3d/localize3d.py
+    scripts/semantic3d/depth_reader.py
+    scripts/semantic3d/projection.py
+    scripts/semantic3d/model_paths.py
+    scripts/semantic3d/vlm_client.py
+    scripts/semantic3d/grok_rerank.py
+    scripts/semantic3d/test_vlm.py
+    scripts/semantic3d/vlm_probe.py
+    DESTINATION lib/${PROJECT_NAME}
   )
 
   ament_package()

@@ -11,7 +11,7 @@
 # ------------------------------------------------------------------
 
 # Selection thresholds
-kf_dist_thresh: 0.8          # meters; select if translation from last KF exceeds this
+kf_dist_thresh: 0.5          # meters; select if translation from last KF exceeds this
 kf_angle_thresh_deg: 15.0    # degrees; select if rotation from last KF exceeds this
 
 # Image-pose timestamp sync
@@ -133,7 +133,7 @@ mapper_sparse_write_every_n: 10            # <=1 writes sparse every keyframe; i
 # camera center plus a viewing direction. The newest keyframe in a cell
 # replaces the older ones, so the map keeps the latest pass over the scene.
 mapper_capacity_enabled: true
-mapper_capacity_voxel_m: 0.8
+mapper_capacity_voxel_m: 0.5
 mapper_capacity_view_angle_deg: 15.0       # same cell when the optical axes differ by less than this
 mapper_capacity_max_per_cell: 1            # keyframes kept per cell; the newest stay
 # Delete culled / dropped keyframes from database.db and images/ on exit
@@ -192,21 +192,19 @@ loop_reloc_min_inliers: 80            # PnP inliers to accept the relocalization
 loop_reloc_max_rot_vs_essential_deg: 3.0   # PnP vs essential rotation; <=0 disables
 
 dense_enabled: true
+dense_map_type: tsdf                    # map backend: tsdf (future: occupancy2d)
 dense_num_threads: 2                     # OpenMP threads for TSDF fuse/rebuild; <=0 = all cores (hurts VIO)
 dense_engine_path: "/home/cyf/vslam_ws/src/vslam/data/models/S2M2_M_768_480_fp16.engine"
 dense_rect_width: 768
 dense_rect_height: 480
-dense_voxel_m: 0.05
+dense_voxel_m: 0.02
 dense_truncation_m: 0.15
 dense_min_range_m: 0.2
 dense_max_range_m: 4.0
-dense_min_confidence: 0.5
+dense_min_confidence: 0.1
 dense_min_visible: 0.5
 dense_weight_reference_range_m: 2.0
 dense_saturate_gray: 0
-dense_sparse_depth_ratio: 1.25
-dense_sparse_depth_margin_m: 0.4
-dense_sparse_dilate_px: 12
 # Fuse a keyframe only after this many newer ones, so local BA has refined its
 # pose. Poses of the newest N keyframes are refreshed
 # every keyframe; a fused frame that moved past the thresholds is re-fused.
@@ -227,8 +225,6 @@ dense_snapshot_period_s: 30.0       # save TSDF submaps (and on stop) so a resum
 dense_stats_period_s: 10.0          # log volume stats (empty blocks, occupancy, points/block) with a publish; <=0 off
 dense_integrate_pixel_stride: 4      # one candidate-block ray per NxN pixels (auto-capped at far depth); voxels still use every pixel
 dense_free_empty_blocks: true        # free blocks whose voxels all lost weight (a tombstone keeps older frames out)
-dense_skip_similar_trans_m: 0.10     # skip S2M2 for a keyframe within both thresholds of one of the last 8 inferred; <=0 off
-dense_skip_similar_rot_deg: 5.0
 dense_max_queue_frames: 30           # max keyframe images waiting for S2M2 (oldest dropped) / depths waiting for fusion; <=0 unlimited
 dense_freeze_idle_s: 30.0           # submaps unused this long (not the active one) keep only their surface in RAM, voxels go to the snapshot file; <=0 off
 dense_replay_budget_ms: 20.0         # fusion-thread time per job for a submap rebuild (loop correction); the rest continues later; <=0 a whole submap at once
@@ -237,6 +233,20 @@ dense_replace_min_conf: 0.5          # minimum depth confidence (0..1) for a rep
 dense_replace_weight: 2.0            # weight a replaced voxel restarts with; only voxels above it are replaced
 dense_submap_max_frames: 40       # keyframes per TSDF submap; a loop moves submaps rigidly, <=0: one volume
 dense_submap_max_distance_m: 4.0  # a keyframe farther than this from the submap anchor starts a new submap
+
+# ------------------------------------------------------------------
+# Semantic keyframe index (SigLIP2 text → top-K RGB keyframes)
+# Requires color:=true on orbbec.launch.py so /camera/color/image_raw is published.
+# Pre-download weights ONCE (node will not download at runtime):
+#   python3 scripts/semantic3d/download_siglip2.py
+# Run: ros2 run vslam semantic_index_node.py --map-root /tmp/vslam_map
+# Query: ros2 topic pub /semantic_query std_msgs/String "{data: 'chair'}"
+# ------------------------------------------------------------------
+semantic_enabled: true
+semantic_color_enabled: true   # false: sensor publishes no color → skip RGB pairing entirely
+semantic_color_topic: "/camera/color/image_raw"
+semantic_color_sync_slop: 0.05   # 50 ms; color/IR are separate streams (was 10 ms, dropped frames)
+semantic_color_buffer_size: 120
 
 # ------------------------------------------------------------------
 # Visualization (RViz / debugging output)

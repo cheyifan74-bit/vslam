@@ -14,10 +14,11 @@
 #include <omp.h>
 #endif
 
-#include "dense_mapper/dense_map.h"
-#include "dense_mapper/depth_estimator.h"
-#include "dense_mapper/frame_store.h"
-#include "utility/config_reader.h"
+#include "dense_mapper/common/dense_types.h"
+#include "dense_mapper/frontend/depth_estimator.h"
+#include "dense_mapper/common/frame_store.h"
+#include "map_manager/map.h"
+#include "dense_mapper/backend/map_factory.h"
 #include "utils/print.h"
 
 namespace vslam
@@ -33,8 +34,6 @@ namespace
 struct Job
 {
   bool infer = false;
-  /// Inference skipped: the view was too close to a recently inferred keyframe.
-  bool skipped = false;
   dense::StereoKeyframe keyframe;
   std::vector<uint32_t> removed_ids;
   std::vector<uint32_t> redundant_ids;
@@ -48,20 +47,19 @@ struct Job
   {
     keyframe.left.release();
     keyframe.right.release();
-    keyframe.sparse_xyz.clear();
   }
 };
 
 } // namespace
 
 /// Two threads: inference (rectification, S²M², depth filtering) and fusion
-/// (everything in DenseMap). They meet only at the job queues.
+/// (everything behind the MapBackend). They meet only at the job queues.
 struct DenseMapper::Impl
 {
   Impl(DenseConfig config_in, std::vector<CameraParams> cameras_in, const std::string &map_dir)
       : config(std::move(config_in)), cameras(std::move(cameras_in)),
         frame_store(std::filesystem::path(map_dir) / "dense" / "frames"), estimator(config),
-        map(config, frame_store, std::filesystem::path(map_dir) / "dense" / "tsdf")
+        map(dense::CreateMapBackend(config, frame_store, std::filesystem::path(map_dir)))
   {
   }
 
@@ -69,7 +67,7 @@ struct DenseMapper::Impl
   std::vector<CameraParams> cameras;
   const dense::FrameStore frame_store;
   dense::DepthEstimator estimator;
-  dense::DenseMap map;
+  std::unique_ptr<dense::MapBackend> map;
 
   std::mutex mutex;
   std::condition_variable infer_cv;
@@ -125,12 +123,6 @@ struct DenseMapper::Impl
           job.keyframe.right.release();
         }
       }
-      if (job.infer && estimator.similarToRecent(job.keyframe.cam_from_world))
-      {
-        job.infer = false;
-        job.skipped = true;
-        job.releaseImages();
-      }
       if (job.infer)
       {
         const auto start = Clock::now();
@@ -166,15 +158,15 @@ struct DenseMapper::Impl
       map_job.pose_updates.emplace_back(item.first, estimator.rectifiedPose(item.second));
     }
     map_job.depth = std::move(job.depth);
-    const dense::ApplyStats stats = map.apply(std::move(map_job), idle, is_stopping);
+    const dense::ApplyStats stats = map->apply(std::move(map_job), idle, is_stopping);
     // build runs on the inference thread; apply is the fusion-thread time;
     // latency is submit -> applied, including both queues.
     PRINT_INFO("[DENSE]: job image %u build=%.0fms fuse=%.0fms (%d) rebuild=%.0fms publish=%.0fms "
                "apply=%.0fms latency=%.0fms queue=%zu pending=%zu retired=%d moved_submaps=%zu "
-               "skipped=%d dropped=%zu\n",
+               "dropped=%zu\n",
                job.keyframe.image_id, job.build_ms, stats.fuse_ms, stats.fused, stats.rebuild_ms,
                stats.publish_ms, MsSince(start), MsSince(job.submitted), queued, stats.pending,
-               stats.retired, stats.moved_submaps, job.skipped ? 1 : 0, dropped_total);
+               stats.retired, stats.moved_submaps, dropped_total);
   }
 
   void fuseLoop()
@@ -186,7 +178,7 @@ struct DenseMapper::Impl
       omp_set_num_threads(config.num_threads);
     }
 #endif
-    map.load([this] { return stopping(); });
+    map->load([this] { return stopping(); });
     {
       std::lock_guard<std::mutex> lock(mutex);
       loaded = true;
@@ -203,7 +195,7 @@ struct DenseMapper::Impl
       {
         std::unique_lock<std::mutex> lock(mutex);
         // A rebuild in progress continues as soon as no job is waiting.
-        const auto timeout = map.rebuildPending() ? std::chrono::duration<double>(0) : wait;
+        const auto timeout = map->busy() ? std::chrono::duration<double>(0) : wait;
         fuse_cv.wait_for(lock, timeout, [this] { return infer_done || !fuse_queue.empty(); });
         if (fuse_queue.empty() && infer_done)
         {
@@ -229,10 +221,10 @@ struct DenseMapper::Impl
       }
       else
       {
-        map.onIdle();
+        map->onIdle();
       }
     }
-    map.shutdown();
+    map->shutdown();
   }
 };
 
@@ -245,7 +237,7 @@ DenseMapper::~DenseMapper() { stop(); }
 
 void DenseMapper::setCloudCallback(CloudCallback callback)
 {
-  impl_->map.setCloudCallback(std::move(callback));
+  impl_->map->setUpdateCallback(std::move(callback));
 }
 
 void DenseMapper::start()
@@ -301,8 +293,7 @@ void DenseMapper::submit(const uint32_t image_id, const bool registered, const c
                          const cv::Mat &right, const Rigid &cam_from_world,
                          const std::vector<uint32_t> &removed_ids,
                          const std::vector<uint32_t> &redundant_ids,
-                         const std::vector<std::pair<uint32_t, Rigid>> &pose_updates,
-                         const std::vector<Eigen::Vector3f> &sparse_xyz)
+                         const std::vector<std::pair<uint32_t, Rigid>> &pose_updates)
 {
   if (!impl_->config.enabled || !impl_->started)
   {
@@ -320,7 +311,6 @@ void DenseMapper::submit(const uint32_t image_id, const bool registered, const c
     job.keyframe.left = left.clone();
     job.keyframe.right = right.clone();
     job.keyframe.cam_from_world = cam_from_world;
-    job.keyframe.sparse_xyz = sparse_xyz;
     std::lock_guard<std::mutex> lock(impl_->tracked_mutex);
     impl_->tracked.push_back(image_id);
     const size_t cap = static_cast<size_t>(
@@ -359,54 +349,6 @@ void DenseMapper::submit(const uint32_t image_id, const bool registered, const c
     }
   }
   impl_->infer_cv.notify_one();
-}
-
-
-void DenseConfig::load(ConfigReader &reader)
-{
-  reader.read("dense_enabled", enabled);
-  reader.read("dense_engine_path", engine_path);
-  reader.read("dense_rect_width", rect_width);
-  reader.read("dense_rect_height", rect_height);
-  reader.read("dense_voxel_m", voxel_m);
-  reader.read("dense_truncation_m", truncation_m);
-  reader.read("dense_min_range_m", min_range_m);
-  reader.read("dense_max_range_m", max_range_m);
-  reader.read("dense_min_confidence", min_confidence);
-  reader.read("dense_min_visible", min_visible);
-  reader.read("dense_weight_reference_range_m", weight_reference_range_m);
-  reader.read("dense_saturate_gray", saturate_gray);
-  reader.read("dense_sparse_depth_ratio", sparse_depth_ratio);
-  reader.read("dense_sparse_depth_margin_m", sparse_depth_margin_m);
-  reader.read("dense_sparse_dilate_px", sparse_dilate_px);
-  reader.read("dense_integrate_delay_frames", integrate_delay_frames);
-  reader.read("dense_pose_track_frames", pose_track_frames);
-  reader.read("dense_pose_update_trans_m", pose_update_trans_m);
-  reader.read("dense_pose_update_rot_deg", pose_update_rot_deg);
-  reader.read("dense_idle_flush_s", idle_flush_s);
-  reader.read("dense_carve_free_space", carve_free_space);
-  reader.read("dense_carve_weight", carve_weight);
-  reader.read("dense_surface_min_weight", surface_min_weight);
-  reader.read("dense_edge_ratio", edge_ratio);
-  reader.read("dense_replay_max_defer_jobs", replay_max_defer_jobs);
-  reader.read("dense_rebuild_redundant_removals", rebuild_redundant_removals);
-  reader.read("dense_resident_frames", resident_frames);
-  reader.read("dense_publish_period_s", publish_period_s);
-  reader.read("dense_submap_max_frames", submap_max_frames);
-  reader.read("dense_submap_max_distance_m", submap_max_distance_m);
-  reader.read("dense_num_threads", num_threads);
-  reader.read("dense_snapshot_period_s", snapshot_period_s);
-  reader.read("dense_stats_period_s", stats_period_s);
-  reader.read("dense_integrate_pixel_stride", integrate_pixel_stride);
-  reader.read("dense_free_empty_blocks", free_empty_blocks);
-  reader.read("dense_skip_similar_trans_m", skip_similar_trans_m);
-  reader.read("dense_skip_similar_rot_deg", skip_similar_rot_deg);
-  reader.read("dense_max_queue_frames", max_queue_frames);
-  reader.read("dense_freeze_idle_s", freeze_idle_s);
-  reader.read("dense_replay_budget_ms", replay_budget_ms);
-  reader.read("dense_replace_sdf_diff", replace_sdf_diff);
-  reader.read("dense_replace_min_conf", replace_min_conf);
-  reader.read("dense_replace_weight", replace_weight);
 }
 
 } // namespace vslam

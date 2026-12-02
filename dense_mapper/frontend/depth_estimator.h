@@ -1,0 +1,55 @@
+#ifndef VSLAM_DENSE_MAPPER_DEPTH_ESTIMATOR_H
+#define VSLAM_DENSE_MAPPER_DEPTH_ESTIMATOR_H
+
+#include <cstdint>
+#include <vector>
+
+#include <opencv2/core.hpp>
+
+#include "dense_mapper/common/dense_config.h"
+#include "dense_mapper/common/depth_frame.h"
+#include "dense_mapper/frontend/s2m2_engine.h"
+#include "dense_mapper/frontend/stereo_rectifier.h"
+
+namespace vslam
+{
+namespace dense
+{
+
+struct StereoKeyframe
+{
+  uint32_t image_id = 0;
+  cv::Mat left;
+  cv::Mat right;
+  Rigid cam_from_world;
+};
+
+/// Rectification, S²M² and depth filtering of a stereo keyframe. Touches no
+/// map state; used by the inference thread, except rectifiedPose().
+class DepthEstimator
+{
+public:
+  explicit DepthEstimator(const DenseConfig &config) : config_(config) {}
+
+  /// False when the rectifier cannot be set up. A missing engine only leaves ready() false.
+  bool init(const std::vector<CameraParams> &cameras);
+  bool ready() const { return engine_.ready(); }
+
+  /// Filtered depth of the keyframe in the rectified left camera; false if none is left.
+  bool build(const StereoKeyframe &keyframe, DepthFrame *frame);
+
+  /// cam_from_world of the left camera -> of the rectified camera.
+  Rigid rectifiedPose(const Rigid &cam_from_world) const;
+
+private:
+  Eigen::Matrix3d rectFromLeft() const;
+
+  const DenseConfig config_;
+  StereoRectifier rectifier_;
+  S2M2Engine engine_;
+};
+
+} // namespace dense
+} // namespace vslam
+
+#endif

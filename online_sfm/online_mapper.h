@@ -165,7 +165,8 @@ class OnlineMapper {
 
 
   bool MappingCurrentImage(image_t image_id,
-                           const std::optional<Rigid3d>& vio_prior);
+                           const std::optional<Rigid3d>& vio_prior,
+                           std::vector<image_t>* lba_variable_ids = nullptr);
 
   // Load `sparse_path_` from disk and rebuild the runtime state (observation
   // manager / triangulator) so mapping continues on the existing map.
@@ -206,8 +207,8 @@ class OnlineMapper {
   std::vector<image_t> EnforceSpatialCapacity(
       const std::vector<image_t>& image_ids);
   // Deregister a keyframe and drop its mapper state. The database rows stay;
-  // the next resume skips it because it is no longer in the sparse model.
-  // `reason` / `score` go to culled_keyframes.txt for the database compaction.
+  // the caller (MapManager) deletes them and the image files via the state
+  // ledger, so no culled_keyframes.txt bookkeeping is needed here.
   bool RemoveKeyframe(image_t image_id,
                       const char* reason = "manual",
                       double score = 0.0);
@@ -292,7 +293,10 @@ class OnlineMapper {
   // triangulation angle is below filter_two_view_min_tri_angle.
   size_t FilterPointsInImages(const FlatHashSet<image_t>& image_ids);
   void MergeAndFilterPoints(image_t image_id);
-  void AdjustLocalBundle(image_t image_id);
+  /// Runs local BA for `image_id` and returns the frame ids it optimized
+  /// (empty when skipped). The caller feeds these to the dense mapper so the
+  /// on-disk keyframe poses stay current after LBA refinement.
+  std::vector<image_t> AdjustLocalBundle(image_t image_id);
   bool CollectRegisteredImage(image_t image_id,
                               std::vector<image_t>* images) const;
   void BuildCovisibilityBundle(image_t image_id,

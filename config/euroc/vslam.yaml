@@ -192,6 +192,7 @@ loop_reloc_min_inliers: 80            # PnP inliers to accept the relocalization
 loop_reloc_max_rot_vs_essential_deg: 3.0   # PnP vs essential rotation; <=0 disables
 
 dense_enabled: true
+dense_map_type: tsdf                    # map backend: tsdf (future: occupancy2d)
 dense_num_threads: 2                     # OpenMP threads for TSDF fuse/rebuild; <=0 = all cores (hurts VIO)
 # 896x480 keeps ~110 deg of the fisheye's ~117 deg horizontal field. 512x512 crops the right side.
 dense_engine_path: "/home/cyf/vslam_ws/src/vslam/data/models/S2M2_M_896_480_fp16.engine"
@@ -205,9 +206,6 @@ dense_min_confidence: 0.5
 dense_min_visible: 0.5
 dense_weight_reference_range_m: 2.0
 dense_saturate_gray: 0
-dense_sparse_depth_ratio: 1.25
-dense_sparse_depth_margin_m: 0.4
-dense_sparse_dilate_px: 12
 # Fuse a keyframe only after this many newer ones, so local BA has refined its
 # pose. Poses of the newest N keyframes are refreshed
 # every keyframe; a fused frame that moved past the thresholds is re-fused.
@@ -228,8 +226,6 @@ dense_snapshot_period_s: 30.0       # save TSDF submaps (and on stop) so a resum
 dense_stats_period_s: 10.0          # log volume stats (empty blocks, occupancy, points/block) with a publish; <=0 off
 dense_integrate_pixel_stride: 4      # one candidate-block ray per NxN pixels (auto-capped at far depth); voxels still use every pixel
 dense_free_empty_blocks: true        # free blocks whose voxels all lost weight (a tombstone keeps older frames out)
-dense_skip_similar_trans_m: 0.10     # skip S2M2 for a keyframe within both thresholds of one of the last 8 inferred; <=0 off
-dense_skip_similar_rot_deg: 5.0
 dense_max_queue_frames: 30           # max keyframe images waiting for S2M2 (oldest dropped) / depths waiting for fusion; <=0 unlimited
 dense_freeze_idle_s: 30.0           # submaps unused this long (not the active one) keep only their surface in RAM, voxels go to the snapshot file; <=0 off
 dense_replay_budget_ms: 20.0         # fusion-thread time per job for a submap rebuild (loop correction); the rest continues later; <=0 a whole submap at once
@@ -240,6 +236,12 @@ dense_submap_max_frames: 40       # keyframes per TSDF submap; a loop moves subm
 dense_submap_max_distance_m: 4.0  # a keyframe farther than this from the submap anchor starts a new submap
 
 # ------------------------------------------------------------------
+# Semantic index (off for datasets without a separate color stream)
+semantic_enabled: false
+semantic_color_topic: "/camera/color/image_raw"
+semantic_color_sync_slop: 0.05
+semantic_color_buffer_size: 60
+
 # Visualization (RViz / debugging output)
 # Keys that only affect published topics and how often the visualizers
 # refresh; they do not affect the estimation or mapping pipeline.

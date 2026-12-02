@@ -1,4 +1,4 @@
-#include "dense_mapper/surface_extractor.h"
+#include "dense_mapper/backend/tsdf/surface_extractor.h"
 
 #include <algorithm>
 #include <cmath>

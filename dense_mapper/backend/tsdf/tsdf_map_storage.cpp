@@ -5,7 +5,7 @@
 #include <malloc.h>
 #endif
 
-#include "dense_mapper/dense_map.h"
+#include "dense_mapper/backend/tsdf/tsdf_map.h"
 #include "utils/print.h"
 
 namespace vslam
@@ -15,7 +15,7 @@ namespace dense
 
 /// Writes the submap file if it is not current (at the generation the next
 /// snapshot will use, so the on-disk index stays valid) and drops the voxels.
-bool DenseMap::freeze(Submap &submap)
+bool TsdfMap::freeze(Submap &submap)
 {
   if (submap.file_gen == 0 || submap.snapshot_dirty)
   {
@@ -36,7 +36,7 @@ bool DenseMap::freeze(Submap &submap)
 
 /// Marks the submap used and reads its voxels back if it is frozen. A lost
 /// file is rebuilt from the member frames.
-void DenseMap::thaw(Submap &submap)
+void TsdfMap::thaw(Submap &submap)
 {
   submap.last_used = Clock::now();
   if (!submap.frozen)
@@ -61,14 +61,14 @@ void DenseMap::thaw(Submap &submap)
   submap.replay_dirty.insert(keys.begin(), keys.end());
   for (const auto &item : frames_)
   {
-    if (item.second.integrated && item.second.submap == submap.id)
+    if (item.second.state.integrated && item.second.state.submap == submap.id)
     {
-      submap.replay_dirty.insert(item.second.blocks.begin(), item.second.blocks.end());
+      submap.replay_dirty.insert(item.second.state.blocks.begin(), item.second.state.blocks.end());
     }
   }
 }
 
-void DenseMap::maybeFreeze()
+void TsdfMap::maybeFreeze()
 {
   if (config_.freeze_idle_s <= 0.0)
   {
@@ -108,7 +108,7 @@ void DenseMap::maybeFreeze()
 
 /// Saves changed submaps and the index. Frames still pending are left out
 /// and fused again on the next load from their depth files.
-void DenseMap::saveSnapshot(const char *reason)
+void TsdfMap::saveSnapshot(const char *reason)
 {
   if (submaps_.empty() && snapshot_gen_ == 0)
   {
@@ -166,10 +166,10 @@ void DenseMap::saveSnapshot(const char *reason)
     }
     entries.push_back(std::move(entry));
   }
-  std::vector<const DepthFrame *> fused;
+  std::vector<const TsdfFrame *> fused;
   for (const auto &item : frames_)
   {
-    if (item.second.integrated && submaps_.count(item.second.submap) != 0)
+    if (item.second.state.integrated && submaps_.count(item.second.state.submap) != 0)
     {
       fused.push_back(&item.second);
     }
@@ -194,7 +194,7 @@ void DenseMap::saveSnapshot(const char *reason)
              reason, submaps_.size(), written, written_blocks, fused.size(), MsSince(start));
 }
 
-void DenseMap::maybeSnapshot()
+void TsdfMap::maybeSnapshot()
 {
   if (config_.snapshot_period_s <= 0.0 || !index_dirty_)
   {
@@ -210,7 +210,7 @@ void DenseMap::maybeSnapshot()
 /// Restores submaps and the fused state of the frames already read from
 /// disk. Returns false (and leaves no submap behind) when the snapshot is
 /// missing, from another configuration, or incomplete.
-bool DenseMap::loadSnapshot(size_t *restored)
+bool TsdfMap::loadSnapshot(size_t *restored)
 {
   IndexData index;
   std::string why;
@@ -291,11 +291,11 @@ bool DenseMap::loadSnapshot(size_t *restored)
       ++removed;
       continue;
     }
-    DepthFrame &frame = it->second;
-    frame.submap = entry.submap;
-    frame.fused = entry.fused;
-    frame.blocks = std::move(entry.blocks);
-    frame.integrated = true;
+    TsdfFrame &frame = it->second;
+    frame.state.submap = entry.submap;
+    frame.state.fused = entry.fused;
+    frame.state.blocks = std::move(entry.blocks);
+    frame.state.integrated = true;
     ++*restored;
   }
   snapshot_gen_ = index.gen;
@@ -312,14 +312,14 @@ bool DenseMap::loadSnapshot(size_t *restored)
   return true;
 }
 
-void DenseMap::load(const std::function<bool()> &stopping)
+void TsdfMap::load(const std::function<bool()> &stopping)
 {
   const auto start = Clock::now();
   std::vector<uint32_t> ids;
   for (DepthFrame &frame : frame_store_.readHeaders())
   {
     ids.push_back(frame.image_id);
-    frames_[frame.image_id] = std::move(frame);
+    frames_[frame.image_id] = TsdfFrame(std::move(frame));
   }
   if (ids.empty())
   {
@@ -332,7 +332,7 @@ void DenseMap::load(const std::function<bool()> &stopping)
   {
     for (auto &item : frames_)
     {
-      item.second.integrated = false;
+      item.second.state.integrated = false;
     }
   }
   // Frames the snapshot does not hold are fused with the same assignment
@@ -342,7 +342,7 @@ void DenseMap::load(const std::function<bool()> &stopping)
   for (const uint32_t id : ids)
   {
     const auto found = frames_.find(id);
-    if (found == frames_.end() || found->second.integrated)
+    if (found == frames_.end() || found->second.state.integrated)
     {
       continue;
     }
@@ -351,7 +351,7 @@ void DenseMap::load(const std::function<bool()> &stopping)
       interrupted = true;
       break;
     }
-    DepthFrame &frame = found->second;
+    TsdfFrame &frame = found->second;
     // The submap choice looks at the frame's depth, so it is read before fusing.
     const bool resident = frame.resident();
     if (!resident && !frame_store_.loadPixels(&frame))
@@ -360,9 +360,9 @@ void DenseMap::load(const std::function<bool()> &stopping)
       continue;
     }
     Submap &submap = chooseSubmap(frame);
-    frame.submap = submap.id;
+    frame.state.submap = submap.id;
     fuseFrame(&frame, submap, false);
-    frame.integrated = true;
+    frame.state.integrated = true;
     ++submap.num_members;
     ++replayed;
     if (!resident)
@@ -378,7 +378,7 @@ void DenseMap::load(const std::function<bool()> &stopping)
   {
     for (auto it = frames_.begin(); it != frames_.end();)
     {
-      it = it->second.integrated ? std::next(it) : frames_.erase(it);
+      it = it->second.state.integrated ? std::next(it) : frames_.erase(it);
     }
   }
   // Keep the newest stored frames resident for the next session's fusion.

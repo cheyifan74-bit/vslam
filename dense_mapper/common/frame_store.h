@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-#include "dense_mapper/depth_frame.h"
+#include "dense_mapper/common/depth_frame.h"
 
 namespace vslam
 {

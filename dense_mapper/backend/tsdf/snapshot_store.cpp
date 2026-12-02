@@ -1,4 +1,4 @@
-#include "dense_mapper/snapshot_store.h"
+#include "dense_mapper/backend/tsdf/snapshot_store.h"
 
 #include <algorithm>
 #include <cmath>
@@ -210,7 +210,7 @@ bool SnapshotStore::readSubmap(Submap *submap, uint64_t gen, bool mark_dirty) co
 
 bool SnapshotStore::writeIndex(uint64_t gen, uint32_t active, uint32_t next,
                                const std::vector<IndexSubmap> &submaps,
-                               const std::vector<const DepthFrame *> &frames) const
+                               const std::vector<const TsdfFrame *> &frames) const
 {
   return WriteAtomic(dir_ / "index.bin", [&](std::ostream &out) {
     out.write(kIndexMagic, 4);
@@ -233,12 +233,12 @@ bool SnapshotStore::writeIndex(uint64_t gen, uint32_t active, uint32_t next,
       }
     }
     Put(out, static_cast<uint32_t>(frames.size()));
-    for (const DepthFrame *frame : frames)
+    for (const TsdfFrame *frame : frames)
     {
       Put(out, frame->image_id);
-      Put(out, frame->submap);
-      PutRigid(out, frame->fused);
-      PutKeys(out, frame->blocks);
+      Put(out, frame->state.submap);
+      PutRigid(out, frame->state.fused);
+      PutKeys(out, frame->state.blocks);
     }
   });
 }

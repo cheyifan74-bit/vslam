@@ -3,9 +3,10 @@
 
 #include <vector>
 
-#include "dense_mapper/dense_mapper.h"
-#include "dense_mapper/depth_frame.h"
-#include "dense_mapper/submap.h"
+#include "dense_mapper/common/dense_config.h"
+#include "dense_mapper/common/depth_frame.h"
+#include "dense_mapper/backend/tsdf/submap.h"
+#include "dense_mapper/backend/tsdf/tsdf_frame.h"
 
 namespace vslam
 {
@@ -39,7 +40,8 @@ public:
   /// carving, existing blocks in the frustum. only != nullptr restricts the
   /// update (rebuild). Records the pose and blocks in the frame and returns
   /// the range tiles for carving other submaps (empty without carving).
-  RangeTiles integrate(DepthFrame *frame, Submap &submap, const BlockSet *only, bool log) const;
+  RangeTiles integrate(DepthFrame *frame, TsdfFrameState *state, Submap &submap,
+                       const BlockSet *only, bool log) const;
 
   /// Whether carveInFront() can touch the submap; tests frozen block keys too.
   bool mayCarveSubmap(const DepthFrame &frame, const RangeTiles &tiles, const Submap &other) const;

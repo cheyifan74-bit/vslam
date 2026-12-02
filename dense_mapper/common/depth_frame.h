@@ -4,15 +4,15 @@
 #include <cstdint>
 #include <vector>
 
-#include "dense_mapper/dense_types.h"
+#include "dense_mapper/common/rigid.h"
 
 namespace vslam
 {
 namespace dense
 {
 
-/// Filtered depth of one keyframe in the rectified left camera, plus the
-/// state of its fusion into a submap.
+/// Filtered depth of one keyframe in the rectified left camera. Carries no
+/// map-representation state; backends keep that beside the frame.
 struct DepthFrame
 {
   uint32_t image_id = 0;
@@ -29,12 +29,6 @@ struct DepthFrame
   std::vector<uint16_t> depth_mm;
   std::vector<uint8_t> conf;
   std::vector<uint8_t> gray;
-  /// False while the frame waits for integrate_delay_frames newer keyframes.
-  bool integrated = false;
-  uint32_t submap = 0;
-  /// cam_from_submap the frame was last fused with.
-  Rigid fused;
-  BlockSet blocks;
 
   bool resident() const { return !depth_mm.empty(); }
   Rigid pose() const

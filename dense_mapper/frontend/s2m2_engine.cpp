@@ -1,4 +1,4 @@
-#include "dense_mapper/s2m2_engine.h"
+#include "dense_mapper/frontend/s2m2_engine.h"
 
 #include <cstring>
 #include <fstream>
@@ -90,10 +90,15 @@ bool S2M2Engine::load(const std::string &engine_path, const int width, const int
     return false;
   }
   file.seekg(0, std::ios::end);
-  const auto nbytes = file.tellg();
+  const std::streamoff nbytes = file.tellg();
+  if (nbytes <= 0)
+  {
+    PRINT_ERROR("[DENSE]: engine %s is empty or unreadable\n", engine_path.c_str());
+    return false;
+  }
   file.seekg(0, std::ios::beg);
   std::vector<char> blob(static_cast<size_t>(nbytes));
-  file.read(blob.data(), nbytes);
+  file.read(blob.data(), static_cast<std::streamsize>(nbytes));
   if (!file)
   {
     PRINT_ERROR("[DENSE]: failed to read engine %s\n", engine_path.c_str());
@@ -146,15 +151,55 @@ bool S2M2Engine::load(const std::string &engine_path, const int width, const int
     return false;
   }
   const nvinfer1::Dims dims = impl->engine->getTensorShape(kLeft);
-  if (dims.nbDims == 4 && dims.d[2] > 0 && dims.d[3] > 0 &&
-      (dims.d[2] != height || dims.d[3] != width))
+  if (dims.nbDims != 4 || dims.d[0] != 1 || dims.d[1] != 3 || dims.d[2] != height ||
+      dims.d[3] != width)
   {
-    PRINT_ERROR("[DENSE]: engine %s is %dx%d but dense_rect is %dx%d\n", engine_path.c_str(),
-                dims.d[3], dims.d[2], width, height);
+    PRINT_ERROR("[DENSE]: engine %s input is not a static 1x3x%dx%d NCHW tensor\n",
+                engine_path.c_str(), height, width);
+    return false;
+  }
+  const nvinfer1::Dims right_dims = impl->engine->getTensorShape(kRight);
+  if (right_dims.nbDims != 4 || right_dims.d[0] != 1 || right_dims.d[1] != 3 ||
+      right_dims.d[2] != height || right_dims.d[3] != width)
+  {
+    PRINT_ERROR("[DENSE]: engine %s input_right does not match input_left\n", engine_path.c_str());
     return false;
   }
   const nvinfer1::DataType input_type = impl->engine->getTensorDataType(kLeft);
-  impl->input_is_float = input_type != nvinfer1::DataType::kUINT8;
+  if (input_type == nvinfer1::DataType::kFLOAT)
+  {
+    impl->input_is_float = true;
+  }
+  else if (input_type == nvinfer1::DataType::kUINT8)
+  {
+    impl->input_is_float = false;
+  }
+  else
+  {
+    PRINT_ERROR("[DENSE]: engine %s input dtype is neither float32 nor uint8\n",
+                engine_path.c_str());
+    return false;
+  }
+  const auto valid_output = [&](const char *name) {
+    if (impl->engine->getTensorDataType(name) != nvinfer1::DataType::kFLOAT)
+    {
+      PRINT_ERROR("[DENSE]: engine %s output %s is not float32\n", engine_path.c_str(), name);
+      return false;
+    }
+    const nvinfer1::Dims out = impl->engine->getTensorShape(name);
+    if (out.nbDims != 4 || out.d[0] != 1 || out.d[1] != 1 || out.d[2] != height ||
+        out.d[3] != width)
+    {
+      PRINT_ERROR("[DENSE]: engine %s output %s is not a static 1x1x%dx%d tensor\n",
+                  engine_path.c_str(), name, height, width);
+      return false;
+    }
+    return true;
+  };
+  if (!valid_output(kDisp) || !valid_output(kOcc) || !valid_output(kConf))
+  {
+    return false;
+  }
   const int pixels = width * height;
   impl->input_bytes =
       static_cast<size_t>(pixels) * 3 * (impl->input_is_float ? sizeof(float) : sizeof(uint8_t));
@@ -172,11 +217,15 @@ bool S2M2Engine::load(const std::string &engine_path, const int width, const int
     PRINT_ERROR("[DENSE]: CUDA allocation for the stereo engine failed\n");
     return false;
   }
-  impl->context->setTensorAddress(kLeft, impl->left_device);
-  impl->context->setTensorAddress(kRight, impl->right_device);
-  impl->context->setTensorAddress(kDisp, impl->disp_device);
-  impl->context->setTensorAddress(kOcc, impl->occ_device);
-  impl->context->setTensorAddress(kConf, impl->conf_device);
+  if (!impl->context->setTensorAddress(kLeft, impl->left_device) ||
+      !impl->context->setTensorAddress(kRight, impl->right_device) ||
+      !impl->context->setTensorAddress(kDisp, impl->disp_device) ||
+      !impl->context->setTensorAddress(kOcc, impl->occ_device) ||
+      !impl->context->setTensorAddress(kConf, impl->conf_device))
+  {
+    PRINT_ERROR("[DENSE]: cannot bind the S²M² engine tensors\n");
+    return false;
+  }
 
   width_ = width;
   height_ = height;
@@ -193,7 +242,7 @@ bool S2M2Engine::infer(const cv::Mat &left_rgb, const cv::Mat &right_rgb,
 {
   if (!ready_ || disparity == nullptr || occlusion == nullptr || confidence == nullptr ||
       left_rgb.cols != width_ || left_rgb.rows != height_ || left_rgb.type() != CV_8UC3 ||
-      right_rgb.type() != CV_8UC3)
+      right_rgb.cols != width_ || right_rgb.rows != height_ || right_rgb.type() != CV_8UC3)
   {
     return false;
   }

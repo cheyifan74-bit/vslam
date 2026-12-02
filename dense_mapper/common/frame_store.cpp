@@ -1,4 +1,4 @@
-#include "dense_mapper/frame_store.h"
+#include "dense_mapper/common/frame_store.h"
 
 #include <algorithm>
 #include <fstream>

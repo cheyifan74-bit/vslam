@@ -16,7 +16,10 @@ namespace vslam
 class StereoRectifier
 {
 public:
-  bool init(const std::vector<CameraParams> &cameras, int rect_width, int rect_height);
+  /// rect_fov_deg: fisheye target horizontal FOV; <=0 keeps the full source
+  /// FOV. The rectified principal point is centered in the output canvas.
+  bool init(const std::vector<CameraParams> &cameras, int rect_width, int rect_height,
+            double rect_fov_deg = 0.0);
 
   bool ready() const { return ready_; }
   int width() const { return width_; }
@@ -42,6 +45,11 @@ private:
   float cx_ = 0;
   float cy_ = 0;
   float baseline_ = 0;
+  /// Calibration image size; every incoming pair must match it.
+  int raw_width_ = 0;
+  int raw_height_ = 0;
+  mutable bool size_warned_ = false;
+  mutable bool coverage_warned_ = false;
   cv::Matx33d rect_from_left_ = cv::Matx33d::eye();
   cv::Mat map1_left_;
   cv::Mat map2_left_;

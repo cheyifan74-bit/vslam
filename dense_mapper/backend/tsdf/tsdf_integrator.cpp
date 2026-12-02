@@ -1,4 +1,4 @@
-#include "dense_mapper/tsdf_integrator.h"
+#include "dense_mapper/backend/tsdf/tsdf_integrator.h"
 
 #include <algorithm>
 #include <cmath>
@@ -97,17 +97,17 @@ bool Conflicts(float old_sdf, float new_sdf, float min_diff)
 
 double TsdfIntegrator::carveMinZ() const { return std::max(0.05, config_.min_range_m * 0.5); }
 
-RangeTiles TsdfIntegrator::integrate(DepthFrame *frame, Submap &submap, const BlockSet *only,
-                                     bool log) const
+RangeTiles TsdfIntegrator::integrate(DepthFrame *frame, TsdfFrameState *state, Submap &submap,
+                                     const BlockSet *only, bool log) const
 {
-  if (frame == nullptr || !frame->resident())
+  if (frame == nullptr || state == nullptr || !frame->resident())
   {
     return RangeTiles();
   }
   // A rebuild writes every frame, old and new, at its current pose, so the
   // newest observation wins.
   const Rigid cam_from_submap = frame->pose() * submap.world_from_submap;
-  frame->fused = cam_from_submap;
+  state->fused = cam_from_submap;
   const double voxel = grid_.voxel;
   const double trunc = grid_.trunc;
   const Eigen::Matrix3d R = cam_from_submap.q.toRotationMatrix();
@@ -386,15 +386,15 @@ RangeTiles TsdfIntegrator::integrate(DepthFrame *frame, Submap &submap, const Bl
   }
   if (only == nullptr)
   {
-    frame->blocks = std::move(touched);
+    state->blocks = std::move(touched);
   }
   else
   {
     for (const BlockKey &key : *only)
     {
-      frame->blocks.erase(key);
+      state->blocks.erase(key);
     }
-    frame->blocks.insert(touched.begin(), touched.end());
+    state->blocks.insert(touched.begin(), touched.end());
   }
   return tiles;
 }

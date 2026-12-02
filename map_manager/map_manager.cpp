@@ -101,28 +101,16 @@ namespace vslam
     struct DenseInput
     {
       dense::Rigid cam_from_world;
-      std::vector<Eigen::Vector3f> sparse_xyz;
       std::vector<std::pair<uint32_t, dense::Rigid>> pose_updates;
     };
 
     /// Reads the reconstruction, so the caller must hold the mapper lock.
     DenseInput CollectDenseInput(const colmap::Reconstruction &reconstruction,
-                                 const uint32_t image_id,
                                  const colmap::MappingFrameResult &mapping_result,
                                  const std::vector<uint32_t> &tracked_ids)
     {
       DenseInput input;
       input.cam_from_world = RigidFromMappingPose(mapping_result.cam_from_world);
-      if (mapping_result.registered && reconstruction.ExistsImage(image_id))
-      {
-        for (const auto &point2D : reconstruction.Image(image_id).Points2D())
-        {
-          if (point2D.HasPoint3D() && reconstruction.ExistsPoint3D(point2D.point3D_id))
-          {
-            input.sparse_xyz.emplace_back(reconstruction.Point3D(point2D.point3D_id).xyz.cast<float>());
-          }
-        }
-      }
       // Loop corrections + latest poses of recent keyframes + frames LBA just
       // refined. Together these keep every dense keyframe's pose current.
       input.pose_updates.reserve(mapping_result.dirty_poses.size() + tracked_ids.size() +
@@ -441,7 +429,7 @@ namespace vslam
       viz_dirty_ = true;
       if (dense_mapper_)
       {
-        dense_input = CollectDenseInput(mapper->GetReconstruction(), image_id, mapping_result,
+        dense_input = CollectDenseInput(mapper->GetReconstruction(), mapping_result,
                                         dense_mapper_->trackedIds());
       }
     }
@@ -514,7 +502,7 @@ namespace vslam
       dense_mapper_->submit(image_id, mapping_result.registered, keyframe.image,
                             keyframe.image_right, dense_input.cam_from_world,
                             mapping_result.removed_ids, mapping_result.redundant_ids,
-                            dense_input.pose_updates, dense_input.sparse_xyz);
+                            dense_input.pose_updates);
     }
 
     // 4. Capacity cull: a replaced keyframe is fully deleted (DB row, features,

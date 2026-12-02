@@ -1,4 +1,4 @@
-#include "dense_mapper/submap.h"
+#include "dense_mapper/backend/tsdf/submap.h"
 
 #include <algorithm>
 

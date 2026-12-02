@@ -1,7 +1,7 @@
 #ifndef VSLAM_DENSE_MAPPER_SURFACE_EXTRACTOR_H
 #define VSLAM_DENSE_MAPPER_SURFACE_EXTRACTOR_H
 
-#include "dense_mapper/submap.h"
+#include "dense_mapper/backend/tsdf/submap.h"
 
 namespace vslam
 {

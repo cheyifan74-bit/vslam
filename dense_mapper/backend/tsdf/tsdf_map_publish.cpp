@@ -1,7 +1,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "dense_mapper/dense_map.h"
+#include "dense_mapper/backend/tsdf/tsdf_map.h"
 #include "utils/print.h"
 
 namespace vslam
@@ -9,7 +9,7 @@ namespace vslam
 namespace dense
 {
 
-void DenseMap::extractSurface(Submap &submap)
+void TsdfMap::extractSurface(Submap &submap)
 {
   thaw(submap);
   if (!submap.surface_dirty.empty())
@@ -19,7 +19,7 @@ void DenseMap::extractSurface(Submap &submap)
   extractor_.update(submap);
 }
 
-bool DenseMap::hasUnpublished() const
+bool TsdfMap::hasUnpublished() const
 {
   if (!removed_submaps_.empty())
   {
@@ -37,9 +37,9 @@ bool DenseMap::hasUnpublished() const
 
 /// Re-extracts only the submaps whose blocks changed; a submap that only
 /// moved is re-sent with the same points.
-void DenseMap::publish()
+void TsdfMap::publish()
 {
-  if (!cloud_callback_ || !hasUnpublished())
+  if (!update_callback_ || !hasUnpublished())
   {
     return;
   }
@@ -91,7 +91,7 @@ void DenseMap::publish()
   last_publish_ = Clock::now();
   const size_t num_changed = update->changed.size();
   const size_t num_removed = update->removed.size();
-  cloud_callback_(std::move(update));
+  update_callback_(std::move(update));
 
   size_t resident = 0;
   size_t pixel_bytes = 0;
@@ -120,7 +120,7 @@ void DenseMap::publish()
 }
 
 /// How much of the allocated volume is in use, to size block / voxel layouts.
-void DenseMap::logStats(size_t total_points) const
+void TsdfMap::logStats(size_t total_points) const
 {
   const auto start = Clock::now();
   // Only resident submaps: frozen ones have no voxels in memory.
@@ -184,7 +184,7 @@ void DenseMap::logStats(size_t total_points) const
              num_frozen, frozen_blocks, MsSince(start));
 }
 
-void DenseMap::maybePublish()
+void TsdfMap::maybePublish()
 {
   const double elapsed = std::chrono::duration<double>(Clock::now() - last_publish_).count();
   if (elapsed >= config_.publish_period_s && hasUnpublished())

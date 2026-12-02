@@ -6,10 +6,10 @@
 
 #include <opencv2/core.hpp>
 
-#include "dense_mapper/dense_mapper.h"
-#include "dense_mapper/depth_frame.h"
-#include "dense_mapper/s2m2_engine.h"
-#include "dense_mapper/stereo_rectifier.h"
+#include "dense_mapper/common/dense_config.h"
+#include "dense_mapper/common/depth_frame.h"
+#include "dense_mapper/frontend/s2m2_engine.h"
+#include "dense_mapper/frontend/stereo_rectifier.h"
 
 namespace vslam
 {
@@ -22,8 +22,6 @@ struct StereoKeyframe
   cv::Mat left;
   cv::Mat right;
   Rigid cam_from_world;
-  /// Map points observed by this keyframe.
-  std::vector<Eigen::Vector3f> sparse_xyz;
 };
 
 /// Rectification, S²M² and depth filtering of a stereo keyframe. Touches no

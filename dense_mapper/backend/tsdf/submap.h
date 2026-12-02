@@ -6,8 +6,9 @@
 #include <unordered_set>
 #include <vector>
 
-#include "dense_mapper/dense_mapper.h"
-#include "dense_mapper/dense_types.h"
+#include "dense_mapper/backend/tsdf/tsdf_types.h"
+#include "dense_mapper/common/dense_types.h"
+#include "dense_mapper/common/map_update.h"
 
 namespace vslam
 {

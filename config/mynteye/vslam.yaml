@@ -192,11 +192,13 @@ loop_reloc_min_inliers: 80            # PnP inliers to accept the relocalization
 loop_reloc_max_rot_vs_essential_deg: 3.0   # PnP vs essential rotation; <=0 disables
 
 dense_enabled: true
+dense_map_type: tsdf                    # map backend: tsdf (future: occupancy2d)
 dense_num_threads: 2                     # OpenMP threads for TSDF fuse/rebuild; <=0 = all cores (hurts VIO)
 # 896x480 keeps ~110 deg of the fisheye's ~117 deg horizontal field. 512x512 crops the right side.
 dense_engine_path: "/home/cyf/vslam_ws/src/vslam/data/models/S2M2_M_896_480_fp16.engine"
 dense_rect_width: 896
 dense_rect_height: 480
+dense_rect_fov_deg: 0.0                # fisheye target horizontal FOV; 0 keeps the full source FOV
 dense_voxel_m: 0.02
 dense_truncation_m: 0.15
 dense_min_range_m: 0.2
@@ -205,9 +207,6 @@ dense_min_confidence: 0.5
 dense_min_visible: 0.5
 dense_weight_reference_range_m: 2.0
 dense_saturate_gray: 0
-dense_sparse_depth_ratio: 1.25
-dense_sparse_depth_margin_m: 0.4
-dense_sparse_dilate_px: 12
 # Fuse a keyframe only after this many newer ones, so local BA has refined its
 # pose. Poses of the newest N keyframes are refreshed
 # every keyframe; a fused frame that moved past the thresholds is re-fused.

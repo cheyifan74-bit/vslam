@@ -1,5 +1,5 @@
-#ifndef VSLAM_DENSE_MAPPER_DENSE_MAP_H
-#define VSLAM_DENSE_MAPPER_DENSE_MAP_H
+#ifndef VSLAM_DENSE_MAPPER_TSDF_MAP_H
+#define VSLAM_DENSE_MAPPER_TSDF_MAP_H
 
 #include <cstdint>
 #include <deque>
@@ -13,67 +13,46 @@
 #include <utility>
 #include <vector>
 
-#include "dense_mapper/dense_mapper.h"
-#include "dense_mapper/depth_frame.h"
-#include "dense_mapper/frame_store.h"
-#include "dense_mapper/snapshot_store.h"
-#include "dense_mapper/submap.h"
-#include "dense_mapper/surface_extractor.h"
-#include "dense_mapper/tsdf_integrator.h"
+#include "dense_mapper/common/depth_frame.h"
+#include "dense_mapper/common/frame_store.h"
+#include "dense_mapper/backend/map_backend.h"
+#include "dense_mapper/backend/tsdf/snapshot_store.h"
+#include "dense_mapper/backend/tsdf/submap.h"
+#include "dense_mapper/backend/tsdf/surface_extractor.h"
+#include "dense_mapper/backend/tsdf/tsdf_frame.h"
+#include "dense_mapper/backend/tsdf/tsdf_integrator.h"
 
 namespace vslam
 {
 namespace dense
 {
 
-/// Map changes of one keyframe job, with poses already in the rectified camera.
-struct MapJob
-{
-  std::vector<uint32_t> removed_ids;
-  /// The subset of removed_ids dropped only for redundancy.
-  std::vector<uint32_t> redundant_ids;
-  /// cam_from_world of the rectified camera.
-  std::vector<std::pair<uint32_t, Rigid>> pose_updates;
-  std::unique_ptr<DepthFrame> depth;
-};
-
-struct ApplyStats
-{
-  int fused = 0;
-  double fuse_ms = 0.0;
-  double rebuild_ms = 0.0;
-  double publish_ms = 0.0;
-  int retired = 0;
-  size_t moved_submaps = 0;
-  size_t pending = 0;
-};
-
 /// The TSDF submap map of the fusion thread: depth frames and their fusion
 /// state, submap assignment and poses, rebuilds after pose changes, surface
 /// publishing, freezing idle submaps and the snapshot on disk.
-class DenseMap
+class TsdfMap final : public MapBackend
 {
 public:
-  DenseMap(const DenseConfig &config, FrameStore frame_store, std::filesystem::path tsdf_dir);
+  TsdfMap(const DenseConfig &config, FrameStore frame_store, std::filesystem::path tsdf_dir);
 
-  void setCloudCallback(DenseMapper::CloudCallback callback)
+  void setUpdateCallback(DenseUpdateCallback callback) override
   {
-    cloud_callback_ = std::move(callback);
+    update_callback_ = std::move(callback);
   }
 
   /// Reads the stored frames, restores the snapshot and re-fuses what it
   /// does not hold. stopping() interrupts the re-fusion.
-  void load(const std::function<bool()> &stopping);
+  void load(const std::function<bool()> &stopping) override;
 
   /// Applies removals, pose updates and the new depth, fuses delayed frames
   /// and, unless stopping, advances rebuilds, publishes, freezes and saves.
-  ApplyStats apply(MapJob job, bool idle, bool stopping);
+  ApplyStats apply(MapJob job, bool idle, bool stopping) override;
   /// No job waiting: continues rebuilds and fuses delayed frames after idle_flush_s.
-  void onIdle();
+  void onIdle() override;
   /// A rebuild is running or waiting.
-  bool rebuildPending() const;
+  bool busy() const override { return rebuildPending(); }
   /// Writes pending frames with their refined pose and saves the snapshot.
-  void shutdown();
+  void shutdown() override;
 
 private:
   /// A submap rebuild in progress. Frames are replayed into a shadow copy of
@@ -102,10 +81,10 @@ private:
     Clock::time_point started;
   };
 
-  // dense_map.cpp: fusion and submap assignment.
+  // tsdf_map.cpp: fusion and submap assignment.
   void updatePose(uint32_t id, const Rigid &pose, std::unordered_set<uint32_t> *touched);
   int fusePending(size_t keep);
-  void fuseFrame(DepthFrame *frame, Submap &submap, bool log);
+  void fuseFrame(TsdfFrame *frame, Submap &submap, bool log);
   void evictOld();
   Submap &createSubmap(const DepthFrame &first);
   double overlap(const DepthFrame &frame, const Submap &submap) const;
@@ -114,21 +93,22 @@ private:
   void dropOrphans();
   bool isRebuilding(uint32_t submap_id) const;
 
-  // dense_map_rebuild.cpp
+  // tsdf_map_rebuild.cpp
+  bool rebuildPending() const;
   bool startRebuild();
   void stepRebuild(Clock::time_point deadline);
-  void replayInto(DepthFrame *frame);
+  void replayInto(TsdfFrame *frame);
   void finishRebuild(Submap &submap);
   void flushReplay();
 
-  // dense_map_publish.cpp
+  // tsdf_map_publish.cpp
   void extractSurface(Submap &submap);
   bool hasUnpublished() const;
   void publish();
   void logStats(size_t total_points) const;
   void maybePublish();
 
-  // dense_map_storage.cpp: freezing and the snapshot.
+  // tsdf_map_storage.cpp: freezing and the snapshot.
   bool freeze(Submap &submap);
   void thaw(Submap &submap);
   void maybeFreeze();
@@ -142,9 +122,9 @@ private:
   const SnapshotStore snapshots_;
   const TsdfIntegrator integrator_;
   const SurfaceExtractor extractor_;
-  DenseMapper::CloudCallback cloud_callback_;
+  DenseUpdateCallback update_callback_;
 
-  std::unordered_map<uint32_t, DepthFrame> frames_;
+  std::unordered_map<uint32_t, TsdfFrame> frames_;
   std::deque<uint32_t> pending_;
   std::map<uint32_t, Submap> submaps_;
   uint32_t active_submap_ = 0;

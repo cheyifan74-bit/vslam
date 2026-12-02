@@ -8,8 +8,8 @@
 #include <utility>
 #include <vector>
 
-#include "dense_mapper/depth_frame.h"
-#include "dense_mapper/submap.h"
+#include "dense_mapper/backend/tsdf/submap.h"
+#include "dense_mapper/backend/tsdf/tsdf_frame.h"
 
 namespace vslam
 {
@@ -66,7 +66,7 @@ public:
 
   bool writeIndex(uint64_t gen, uint32_t active, uint32_t next,
                   const std::vector<IndexSubmap> &submaps,
-                  const std::vector<const DepthFrame *> &frames) const;
+                  const std::vector<const TsdfFrame *> &frames) const;
   /// False with an empty *why when there is no index. data->gen is set as
   /// soon as it is read, also when a later part fails.
   bool readIndex(IndexData *data, std::string *why) const;

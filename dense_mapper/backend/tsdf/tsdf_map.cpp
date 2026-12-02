@@ -1,4 +1,4 @@
-#include "dense_mapper/dense_map.h"
+#include "dense_mapper/backend/tsdf/tsdf_map.h"
 
 #include <algorithm>
 
@@ -9,7 +9,7 @@ namespace vslam
 namespace dense
 {
 
-DenseMap::DenseMap(const DenseConfig &config, FrameStore frame_store,
+TsdfMap::TsdfMap(const DenseConfig &config, FrameStore frame_store,
                    std::filesystem::path tsdf_dir)
     : config_(config), grid_(config.voxel_m, config.truncation_m),
       frame_store_(std::move(frame_store)), snapshots_(std::move(tsdf_dir), grid_),
@@ -17,20 +17,20 @@ DenseMap::DenseMap(const DenseConfig &config, FrameStore frame_store,
 {
 }
 
-bool DenseMap::isRebuilding(uint32_t submap_id) const
+bool TsdfMap::isRebuilding(uint32_t submap_id) const
 {
   return rebuild_.active && rebuild_.submap == submap_id;
 }
 
 /// Stores the new world pose and collects the submap of a fused frame.
-void DenseMap::updatePose(uint32_t id, const Rigid &pose, std::unordered_set<uint32_t> *touched)
+void TsdfMap::updatePose(uint32_t id, const Rigid &pose, std::unordered_set<uint32_t> *touched)
 {
   auto it = frames_.find(id);
   if (it == frames_.end())
   {
     return;
   }
-  DepthFrame &frame = it->second;
+  TsdfFrame &frame = it->second;
   if (!Moved(pose, frame.pose(), 1e-4, 1e-3))
   {
     return;
@@ -38,22 +38,23 @@ void DenseMap::updatePose(uint32_t id, const Rigid &pose, std::unordered_set<uin
   frame.q = pose.q;
   frame.t = pose.t;
   frame_store_.writePose(frame);
-  if (frame.integrated)
+  if (frame.state.integrated)
   {
-    touched->insert(frame.submap);
+    touched->insert(frame.state.submap);
   }
 }
 
 /// Fuses a resident frame into its submap and carves the free space it sees
 /// out of the other submaps.
-void DenseMap::fuseFrame(DepthFrame *frame, Submap &submap, bool log)
+void TsdfMap::fuseFrame(TsdfFrame *frame, Submap &submap, bool log)
 {
   if (!frame->resident())
   {
     return;
   }
   thaw(submap);
-  const RangeTiles tiles = integrator_.integrate(frame, submap, nullptr, log);
+  const RangeTiles tiles =
+      integrator_.integrate(frame, &frame->state, submap, nullptr, log);
   if (!integrator_.carves())
   {
     return;
@@ -77,7 +78,7 @@ void DenseMap::fuseFrame(DepthFrame *frame, Submap &submap, bool log)
 }
 
 /// Fuses the oldest pending frames until at most keep remain.
-int DenseMap::fusePending(size_t keep)
+int TsdfMap::fusePending(size_t keep)
 {
   int fused = 0;
   while (pending_.size() > keep)
@@ -85,15 +86,15 @@ int DenseMap::fusePending(size_t keep)
     const uint32_t id = pending_.front();
     pending_.pop_front();
     auto it = frames_.find(id);
-    if (it == frames_.end() || it->second.integrated)
+    if (it == frames_.end() || it->second.state.integrated)
     {
       continue;
     }
-    DepthFrame &frame = it->second;
+    TsdfFrame &frame = it->second;
     Submap &submap = chooseSubmap(frame);
-    frame.submap = submap.id;
+    frame.state.submap = submap.id;
     fuseFrame(&frame, submap, true);
-    frame.integrated = true;
+    frame.state.integrated = true;
     ++submap.num_members;
     if (isRebuilding(submap.id))
     {
@@ -112,7 +113,7 @@ int DenseMap::fusePending(size_t keep)
 /// Keeps the pixels of the newest resident_frames fused frames and of every
 /// pending frame; older frames keep only their pose and block list. Their
 /// files are current, so nothing is written here.
-void DenseMap::evictOld()
+void TsdfMap::evictOld()
 {
   if (config_.resident_frames <= 0)
   {
@@ -121,7 +122,7 @@ void DenseMap::evictOld()
   std::vector<uint32_t> resident;
   for (const auto &item : frames_)
   {
-    if (item.second.integrated && item.second.resident())
+    if (item.second.state.integrated && item.second.resident())
     {
       resident.push_back(item.first);
     }
@@ -138,7 +139,7 @@ void DenseMap::evictOld()
   }
 }
 
-Submap &DenseMap::createSubmap(const DepthFrame &first)
+Submap &TsdfMap::createSubmap(const DepthFrame &first)
 {
   Submap submap;
   submap.id = next_submap_++;
@@ -152,7 +153,7 @@ Submap &DenseMap::createSubmap(const DepthFrame &first)
 }
 
 /// Share of the frame's depth samples that land in allocated blocks of the submap.
-double DenseMap::overlap(const DepthFrame &frame, const Submap &submap) const
+double TsdfMap::overlap(const DepthFrame &frame, const Submap &submap) const
 {
   if (!frame.resident() || submap.numBlocks() == 0)
   {
@@ -185,7 +186,7 @@ double DenseMap::overlap(const DepthFrame &frame, const Submap &submap) const
 /// The submap that already holds most of what the keyframe sees (a revisit),
 /// else the active submap while it has room and the keyframe stays within
 /// submap_max_distance_m of its origin, else a new submap.
-Submap &DenseMap::chooseSubmap(const DepthFrame &frame)
+Submap &TsdfMap::chooseSubmap(const DepthFrame &frame)
 {
   if (config_.submap_max_frames <= 0)
   {
@@ -249,12 +250,12 @@ Submap &DenseMap::chooseSubmap(const DepthFrame &frame)
 /// of the members that agree, so a loop correction moves it rigidly while a
 /// few locally refined members stay outliers. Members that disagree with the
 /// result beyond the thresholds are rebuilt.
-void DenseMap::refreshSubmap(Submap &submap)
+void TsdfMap::refreshSubmap(Submap &submap)
 {
-  std::vector<const DepthFrame *> members;
+  std::vector<const TsdfFrame *> members;
   for (const auto &item : frames_)
   {
-    if (item.second.integrated && item.second.submap == submap.id)
+    if (item.second.state.integrated && item.second.state.submap == submap.id)
     {
       members.push_back(&item.second);
     }
@@ -263,17 +264,17 @@ void DenseMap::refreshSubmap(Submap &submap)
   {
     return;
   }
-  const auto disagrees = [&](const DepthFrame &frame, const Rigid &world_from_submap) {
-    return Moved(frame.pose() * world_from_submap, frame.fused, config_.pose_update_trans_m,
+  const auto disagrees = [&](const TsdfFrame &frame, const Rigid &world_from_submap) {
+    return Moved(frame.pose() * world_from_submap, frame.state.fused, config_.pose_update_trans_m,
                  config_.pose_update_rot_deg);
   };
   const Eigen::Quaterniond reference = submap.world_from_submap.q;
-  const auto mean = [&](const std::vector<const DepthFrame *> &set) {
+  const auto mean = [&](const std::vector<const TsdfFrame *> &set) {
     Eigen::Vector4d q_sum = Eigen::Vector4d::Zero();
     Eigen::Vector3d t_sum = Eigen::Vector3d::Zero();
-    for (const DepthFrame *frame : set)
+    for (const TsdfFrame *frame : set)
     {
-      const Rigid implied = frame->pose().inverse() * frame->fused;
+      const Rigid implied = frame->pose().inverse() * frame->state.fused;
       Eigen::Vector4d q = implied.q.coeffs();
       if (q.dot(reference.coeffs()) < 0.0)
       {
@@ -290,8 +291,8 @@ void DenseMap::refreshSubmap(Submap &submap)
   Rigid consensus = mean(members);
   for (int iteration = 0; iteration < 2; ++iteration)
   {
-    std::vector<const DepthFrame *> inliers;
-    for (const DepthFrame *frame : members)
+    std::vector<const TsdfFrame *> inliers;
+    for (const TsdfFrame *frame : members)
     {
       if (!disagrees(*frame, consensus))
       {
@@ -314,11 +315,11 @@ void DenseMap::refreshSubmap(Submap &submap)
   // its surface that moved out of its old blocks. Shifts within half the
   // truncation band only cut off the band's tail and are left out.
   const double half = 0.5 * grid_.blockSize();
-  const auto add_moved_blocks = [&](const DepthFrame &frame) {
+  const auto add_moved_blocks = [&](const TsdfFrame &frame) {
     const Rigid new_from_old =
-        (frame.pose() * submap.world_from_submap).inverse() * frame.fused;
+        (frame.pose() * submap.world_from_submap).inverse() * frame.state.fused;
     const Eigen::Matrix3d R = new_from_old.q.toRotationMatrix();
-    for (const BlockKey &key : frame.blocks)
+    for (const BlockKey &key : frame.state.blocks)
     {
       const Eigen::Vector3d center = grid_.blockOrigin(key) + Eigen::Vector3d::Constant(half);
       const Eigen::Vector3d moved = R * center + new_from_old.t;
@@ -334,11 +335,11 @@ void DenseMap::refreshSubmap(Submap &submap)
       }
     }
   };
-  for (const DepthFrame *frame : members)
+  for (const TsdfFrame *frame : members)
   {
     if (disagrees(*frame, submap.world_from_submap))
     {
-      submap.replay_dirty.insert(frame->blocks.begin(), frame->blocks.end());
+      submap.replay_dirty.insert(frame->state.blocks.begin(), frame->state.blocks.end());
       add_moved_blocks(*frame);
       submap.replay_changed.insert(frame->image_id);
     }
@@ -348,14 +349,14 @@ void DenseMap::refreshSubmap(Submap &submap)
 /// A submap whose keyframes were all retired has no member left to follow
 /// later pose corrections, and newer passes of the same cells cover its area.
 /// Kept, it would drift out of line after a loop and pile up on revisits.
-void DenseMap::dropOrphans()
+void TsdfMap::dropOrphans()
 {
   std::unordered_set<uint32_t> referenced;
   for (const auto &item : frames_)
   {
-    if (item.second.integrated)
+    if (item.second.state.integrated)
     {
-      referenced.insert(item.second.submap);
+      referenced.insert(item.second.state.submap);
     }
   }
   std::vector<uint32_t> orphans;
@@ -376,7 +377,7 @@ void DenseMap::dropOrphans()
   }
 }
 
-ApplyStats DenseMap::apply(MapJob job, bool idle, bool stopping)
+ApplyStats TsdfMap::apply(MapJob job, bool idle, bool stopping)
 {
   ApplyStats stats;
   last_job_ = Clock::now();
@@ -389,14 +390,14 @@ ApplyStats DenseMap::apply(MapJob job, bool idle, bool stopping)
     auto it = frames_.find(id);
     if (it != frames_.end())
     {
-      const DepthFrame &frame = it->second;
+      const TsdfFrame &frame = it->second;
       const bool keep = !config_.rebuild_redundant_removals && redundant.count(id) != 0;
-      auto submap = submaps_.find(frame.submap);
-      if (frame.integrated && submap != submaps_.end())
+      auto submap = submaps_.find(frame.state.submap);
+      if (frame.state.integrated && submap != submaps_.end())
       {
         if (!keep)
         {
-          submap->second.replay_dirty.insert(frame.blocks.begin(), frame.blocks.end());
+          submap->second.replay_dirty.insert(frame.state.blocks.begin(), frame.state.blocks.end());
         }
         --submap->second.num_members;
       }
@@ -429,16 +430,16 @@ ApplyStats DenseMap::apply(MapJob job, bool idle, bool stopping)
   {
     const uint32_t id = job.depth->image_id;
     auto it = frames_.find(id);
-    if (it != frames_.end() && it->second.integrated)
+    if (it != frames_.end() && it->second.state.integrated)
     {
-      auto submap = submaps_.find(it->second.submap);
+      auto submap = submaps_.find(it->second.state.submap);
       if (submap != submaps_.end())
       {
-        submap->second.replay_dirty.insert(it->second.blocks.begin(), it->second.blocks.end());
+        submap->second.replay_dirty.insert(it->second.state.blocks.begin(), it->second.state.blocks.end());
         --submap->second.num_members;
       }
     }
-    frames_[id] = std::move(*job.depth);
+    frames_[id] = TsdfFrame(std::move(*job.depth));
     job.depth.reset();
     pending_.push_back(id);
   }
@@ -472,7 +473,7 @@ ApplyStats DenseMap::apply(MapJob job, bool idle, bool stopping)
   return stats;
 }
 
-void DenseMap::onIdle()
+void TsdfMap::onIdle()
 {
   if (rebuildPending())
   {
@@ -488,7 +489,7 @@ void DenseMap::onIdle()
   maybeSnapshot();
 }
 
-void DenseMap::shutdown()
+void TsdfMap::shutdown()
 {
   // Pending frames were stored with their first pose; keep the refined one.
   for (const uint32_t id : pending_)

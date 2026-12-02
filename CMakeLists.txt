@@ -247,20 +247,22 @@ endif()
 
 find_package(OpenMP)
 
-# Dense mapping: stereo depth (S²M²) fused into TSDF submaps.
+# Dense mapping: stereo depth (S²M²) fused into a pluggable map backend (TSDF by default).
 add_library(vslam_dense STATIC
-  dense_mapper/stereo_rectifier.cpp
-  dense_mapper/s2m2_engine.cpp
-  dense_mapper/depth_estimator.cpp
-  dense_mapper/frame_store.cpp
-  dense_mapper/submap.cpp
-  dense_mapper/tsdf_integrator.cpp
-  dense_mapper/surface_extractor.cpp
-  dense_mapper/snapshot_store.cpp
-  dense_mapper/dense_map.cpp
-  dense_mapper/dense_map_rebuild.cpp
-  dense_mapper/dense_map_publish.cpp
-  dense_mapper/dense_map_storage.cpp
+  dense_mapper/frontend/stereo_rectifier.cpp
+  dense_mapper/frontend/s2m2_engine.cpp
+  dense_mapper/frontend/depth_estimator.cpp
+  dense_mapper/common/frame_store.cpp
+  dense_mapper/common/dense_config.cpp
+  dense_mapper/backend/tsdf/submap.cpp
+  dense_mapper/backend/tsdf/tsdf_integrator.cpp
+  dense_mapper/backend/tsdf/surface_extractor.cpp
+  dense_mapper/backend/tsdf/snapshot_store.cpp
+  dense_mapper/backend/tsdf/tsdf_map.cpp
+  dense_mapper/backend/tsdf/tsdf_map_rebuild.cpp
+  dense_mapper/backend/tsdf/tsdf_map_publish.cpp
+  dense_mapper/backend/tsdf/tsdf_map_storage.cpp
+  dense_mapper/backend/map_factory.cpp
   dense_mapper/dense_mapper.cpp
 )
 if(VSLAM_ROS_VERSION EQUAL 1)

@@ -200,11 +200,12 @@ class OnlineMapper {
 
   // Remove the older keyframes of the grid cell `image_id` falls in. Runs
   // after the frame's pose was optimized, so the cell is decided from the
-  // refined pose. Returns the removed ids.
-  std::vector<image_t> EnforceSpatialCapacity(image_t image_id);
+  // refined pose. Returns (removed_id, kept_anchor_id) pairs. The dense
+  // occupancy map merges the removed local grid into that anchor.
+  std::vector<std::pair<image_t, image_t>> EnforceSpatialCapacity(image_t image_id);
   // Same pass for every frame whose pose moved (loop correction), newest
   // first, so a cell keeps its newest keyframes.
-  std::vector<image_t> EnforceSpatialCapacity(
+  std::vector<std::pair<image_t, image_t>> EnforceSpatialCapacity(
       const std::vector<image_t>& image_ids);
   // Deregister a keyframe and drop its mapper state. The database rows stay;
   // the caller (MapManager) deletes them and the image files via the state

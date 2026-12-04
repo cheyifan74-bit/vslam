@@ -108,6 +108,32 @@ struct DenseConfig
   /// keyframe, carve or rebuild touches it. <=0 keeps every submap in memory.
   double freeze_idle_s = 30.0;
 
+  // 2D occupancy backend (dense_map_type: occupancy2d).
+  double occ_cell_size_m = 0.05;
+  double occ_range_min_m = 0.2;
+  double occ_range_max_m = 5.0;
+  /// One ray per NxN depth pixels.
+  int occ_pixel_stride = 2;
+  /// Fill free cells between the camera and each obstacle.
+  bool occ_ray_tracing = true;
+  /// Estimate the ground plane from depth; false uses occ_ground_z.
+  bool occ_auto_ground = true;
+  double occ_ground_z = 0.0;
+  /// Points between ground + min and ground + max become obstacles.
+  double occ_min_obstacle_height_m = 0.10;
+  double occ_max_obstacle_height_m = 1.50;
+  double occ_hit_log_odds = 0.85;
+  double occ_miss_log_odds = 0.40;
+  double occ_min_log_odds = -2.0;
+  double occ_max_log_odds = 3.5;
+  /// Minimum interval between two published occupancy grids.
+  double occ_publish_period_s = 1.0;
+  /// Save the 2D map under <map>/dense/occupancy at this period; <=0 saves
+  /// only on shutdown.
+  double occ_save_period_s = 10.0;
+  /// Restore LocalGrids / global log-odds from <map>/dense/occupancy on start.
+  bool occ_use_saved_map = true;
+
   /// Reads this struct's keys from vslam.yaml.
   void load(ConfigReader &reader);
 };

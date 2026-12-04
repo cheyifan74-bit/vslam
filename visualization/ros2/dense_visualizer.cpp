@@ -19,6 +19,9 @@ namespace vslam
         "dense_cloud", rclcpp::QoS(1).transient_local());
     pub_submaps_ = viz_node->create_publisher<visualization_msgs::msg::MarkerArray>(
         "dense_submaps", rclcpp::QoS(1).transient_local());
+    // Standard Nav2 static-layer topic; remap if another map server is used.
+    pub_grid_ = viz_node->create_publisher<nav_msgs::msg::OccupancyGrid>(
+        "map", rclcpp::QoS(1).transient_local());
   }
 
   void DenseVisualizer::onUpdate(std::shared_ptr<const DenseUpdate> update)
@@ -67,6 +70,17 @@ namespace vslam
       return;
     }
 
+    if (latest->grid)
+    {
+      publishOccupancy(*latest->grid);
+    }
+    const bool has_surface = !latest->submaps.empty() || !latest->changed.empty() ||
+                             !latest->removed.empty();
+    if (!has_surface)
+    {
+      return;
+    }
+
     publishSubmapMarkers(*latest, changed, removed);
 
     if (full_dirty)
@@ -83,6 +97,28 @@ namespace vslam
       pub_cloud_->publish(*last_cloud_msg_);
       last_cloud_publish_ = now;
     }
+  }
+
+  void DenseVisualizer::publishOccupancy(const DenseOccupancyGrid &grid)
+  {
+    if (grid.revision == last_grid_revision_ || grid.width <= 0 || grid.height <= 0 ||
+        grid.data.empty())
+    {
+      return;
+    }
+    last_grid_revision_ = grid.revision;
+    nav_msgs::msg::OccupancyGrid msg;
+    msg.header.stamp = clock_node_->now();
+    msg.header.frame_id = grid.frame_id;
+    msg.info.resolution = grid.resolution;
+    msg.info.width = static_cast<uint32_t>(grid.width);
+    msg.info.height = static_cast<uint32_t>(grid.height);
+    msg.info.origin.position.x = grid.origin_x;
+    msg.info.origin.position.y = grid.origin_y;
+    msg.info.origin.position.z = 0.0;
+    msg.info.origin.orientation.w = 1.0;
+    msg.data = grid.data;
+    pub_grid_->publish(msg);
   }
 
   void DenseVisualizer::publishSubmapMarkers(const DenseUpdate &latest, const std::unordered_set<uint32_t> &changed,

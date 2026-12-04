@@ -13,6 +13,7 @@
 #include <mutex>
 #include <unordered_set>
 
+#include <nav_msgs/msg/occupancy_grid.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
@@ -26,6 +27,7 @@ namespace vslam
   ///   dense_submaps  One POINTS marker per submap, posed by world_from_submap: a loop
   ///                  closure only re-sends poses, a surface change only its own submap.
   ///   dense_cloud    Full map in "global"; rebuilt at most every full_cloud_period_s.
+  ///   map            Optional 2D OccupancyGrid from the occupancy2d backend.
   ///
   /// onUpdate() may be called from the dense fusion thread and only records the update.
   /// All conversion and publishing happen in the 200 ms timer on the viz executor.
@@ -48,10 +50,12 @@ namespace vslam
     void tick();
     void publishSubmapMarkers(const DenseUpdate &latest, const std::unordered_set<uint32_t> &changed,
                               const std::unordered_set<uint32_t> &removed);
+    void publishOccupancy(const DenseOccupancyGrid &grid);
 
     rclcpp::Node::SharedPtr clock_node_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_cloud_;
     rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_submaps_;
+    rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr pub_grid_;
     rclcpp::TimerBase::SharedPtr timer_;
     double full_cloud_period_s_ = 5.0;
 
@@ -67,6 +71,7 @@ namespace vslam
     sensor_msgs::msg::PointCloud2::SharedPtr last_cloud_msg_;
     std::chrono::steady_clock::time_point last_cloud_publish_;
     std::chrono::steady_clock::time_point last_full_build_;
+    uint64_t last_grid_revision_ = 0;
   };
 
 } // namespace vslam

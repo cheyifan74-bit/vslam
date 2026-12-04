@@ -192,7 +192,24 @@ loop_reloc_min_inliers: 80            # PnP inliers to accept the relocalization
 loop_reloc_max_rot_vs_essential_deg: 3.0   # PnP vs essential rotation; <=0 disables
 
 dense_enabled: true
-dense_map_type: tsdf                    # map backend: tsdf (future: occupancy2d)
+dense_map_type: tsdf                    # map backend: tsdf | occupancy2d
+# 2D occupancy backend (dense_map_type: occupancy2d)
+dense_occ_cell_size_m: 0.05
+dense_occ_range_min_m: 0.2
+dense_occ_range_max_m: 5.0
+dense_occ_pixel_stride: 2
+dense_occ_ray_tracing: true
+dense_occ_auto_ground: true
+dense_occ_ground_z: 0.0
+dense_occ_min_obstacle_height_m: 0.10
+dense_occ_max_obstacle_height_m: 1.50
+dense_occ_hit_log_odds: 0.85
+dense_occ_miss_log_odds: 0.40
+dense_occ_min_log_odds: -2.0
+dense_occ_max_log_odds: 3.5
+dense_occ_publish_period_s: 1.0
+dense_occ_save_period_s: 10.0
+dense_occ_use_saved_map: true
 dense_num_threads: 2                     # OpenMP threads for TSDF fuse/rebuild; <=0 = all cores (hurts VIO)
 # 896x480 keeps ~110 deg of the fisheye's ~117 deg horizontal field. 512x512 crops the right side.
 dense_engine_path: "/home/cyf/vslam_ws/src/vslam/data/models/S2M2_M_896_480_fp16.engine"

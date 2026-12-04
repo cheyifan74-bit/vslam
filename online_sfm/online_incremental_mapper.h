@@ -60,6 +60,9 @@ struct MappingFrameResult {
   // Subset of removed_ids whose depth stays valid. Grid replacements are
   // listed: the newer keyframe of the cell re-observes the area.
   std::vector<image_t> redundant_ids;
+  // For each grid replacement: (removed_id, kept anchor_id of the same cell).
+  // The dense occupancy map merges the removed LocalGrid into this anchor.
+  std::vector<std::pair<image_t, image_t>> replaced_by;
   // Keyframes whose pose changed in this call (loop correction), with the pose
   // after the correction.
   std::vector<std::pair<image_t, MappingPose>> dirty_poses;
@@ -182,10 +185,11 @@ class OnlineIncrementalMapper {
   bool IngestTwoViewGeometries(image_t image_id);
   // One relocalization attempt in `kLocalizing`. Returns true when the frame
   // was handled (registered or deliberately skipped).
-  void WriteMappingResult(image_t image_id,
-                          const std::vector<image_t>& removed_ids,
-                          const std::vector<image_t>& dirty_ids,
-                          MappingFrameResult* mapping_result) const;
+  void WriteMappingResult(
+      image_t image_id,
+      const std::vector<std::pair<image_t, image_t>>& replaced_by,
+      const std::vector<image_t>& dirty_ids,
+      MappingFrameResult* mapping_result) const;
   bool LocalizeCurrent(image_t image_id,
                        const std::string& image_abs_path,
                        const std::optional<Rigid3d>& cam_from_world_prior,

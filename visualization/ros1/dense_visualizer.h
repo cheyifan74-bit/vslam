@@ -13,6 +13,7 @@
 #include <mutex>
 #include <unordered_set>
 
+#include <nav_msgs/OccupancyGrid.h>
 #include <ros/ros.h>
 #include <sensor_msgs/PointCloud2.h>
 #include <visualization_msgs/MarkerArray.h>
@@ -48,9 +49,11 @@ namespace vslam
     void tick();
     void publishSubmapMarkers(const DenseUpdate &latest, const std::unordered_set<uint32_t> &changed,
                               const std::unordered_set<uint32_t> &removed);
+    void publishOccupancy(const DenseOccupancyGrid &grid);
 
     ros::Publisher pub_cloud_;
     ros::Publisher pub_submaps_;
+    ros::Publisher pub_grid_;
     ros::WallTimer timer_;
     double full_cloud_period_s_ = 5.0;
 
@@ -64,6 +67,7 @@ namespace vslam
     /// Only touched by tick().
     uint32_t submap_subscribers_ = 0;
     std::chrono::steady_clock::time_point last_full_build_;
+    uint64_t last_grid_revision_ = 0;
   };
 
 } // namespace vslam

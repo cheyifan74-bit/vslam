@@ -47,6 +47,22 @@ void DenseConfig::load(ConfigReader &reader)
   reader.read("dense_replace_sdf_diff", replace_sdf_diff);
   reader.read("dense_replace_min_conf", replace_min_conf);
   reader.read("dense_replace_weight", replace_weight);
+  reader.read("dense_occ_cell_size_m", occ_cell_size_m);
+  reader.read("dense_occ_range_min_m", occ_range_min_m);
+  reader.read("dense_occ_range_max_m", occ_range_max_m);
+  reader.read("dense_occ_pixel_stride", occ_pixel_stride);
+  reader.read("dense_occ_ray_tracing", occ_ray_tracing);
+  reader.read("dense_occ_auto_ground", occ_auto_ground);
+  reader.read("dense_occ_ground_z", occ_ground_z);
+  reader.read("dense_occ_min_obstacle_height_m", occ_min_obstacle_height_m);
+  reader.read("dense_occ_max_obstacle_height_m", occ_max_obstacle_height_m);
+  reader.read("dense_occ_hit_log_odds", occ_hit_log_odds);
+  reader.read("dense_occ_miss_log_odds", occ_miss_log_odds);
+  reader.read("dense_occ_min_log_odds", occ_min_log_odds);
+  reader.read("dense_occ_max_log_odds", occ_max_log_odds);
+  reader.read("dense_occ_publish_period_s", occ_publish_period_s);
+  reader.read("dense_occ_save_period_s", occ_save_period_s);
+  reader.read("dense_occ_use_saved_map", occ_use_saved_map);
 }
 
 } // namespace vslam

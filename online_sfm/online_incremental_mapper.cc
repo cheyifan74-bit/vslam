@@ -473,17 +473,23 @@ void OnlineIncrementalMapper::FlushSparse() {
 }
 
 void OnlineIncrementalMapper::WriteMappingResult(
-    const image_t image_id, const std::vector<image_t>& removed_ids,
+    const image_t image_id,
+    const std::vector<std::pair<image_t, image_t>>& replaced_by,
     const std::vector<image_t>& dirty_ids,
     MappingFrameResult* mapping_result) const {
   if (mapping_result == nullptr || !mapper_) {
     return;
   }
   *mapping_result = {};
-  mapping_result->removed_ids = removed_ids;
+  mapping_result->replaced_by = replaced_by;
+  mapping_result->removed_ids.reserve(replaced_by.size());
+  for (const auto& [removed_id, anchor_id] : replaced_by) {
+    (void)anchor_id;
+    mapping_result->removed_ids.push_back(removed_id);
+  }
   // Every removal is a grid replacement: the newer keyframe of the cell
   // re-observes the area, so the replaced depth needs no rebuild.
-  mapping_result->redundant_ids = removed_ids;
+  mapping_result->redundant_ids = mapping_result->removed_ids;
   const Reconstruction& reconstruction = mapper_->GetReconstruction();
   for (const image_t id : dirty_ids) {
     if (!reconstruction.ExistsImage(id) || !reconstruction.Image(id).HasPose()) {
@@ -582,15 +588,15 @@ bool OnlineIncrementalMapper::ProcessImpl(
         extracted.bitmap.IsEmpty() ? nullptr : &extracted.bitmap);
     // A successful relocalization registers the frame and runs local BA, so
     // its cell is settled from the refined pose.
-    std::vector<image_t> removed_ids;
+    std::vector<std::pair<image_t, image_t>> replaced_by;
     if (handled && mode_ == SessionMode::kMapping) {
-      for (const image_t replaced_id :
-           mapper_->EnforceSpatialCapacity(image_id)) {
+      replaced_by = mapper_->EnforceSpatialCapacity(image_id);
+      for (const auto& [replaced_id, anchor_id] : replaced_by) {
+        (void)anchor_id;
         matcher_->ForgetImage(replaced_id);
-        removed_ids.push_back(replaced_id);
       }
     }
-    WriteMappingResult(image_id, removed_ids, {}, mapping_result);
+    WriteMappingResult(image_id, replaced_by, {}, mapping_result);
     return handled;
   }
 
@@ -599,7 +605,7 @@ bool OnlineIncrementalMapper::ProcessImpl(
     WriteMappingResult(image_id, {}, {}, mapping_result);
     return false;
   }
-  std::vector<image_t> removed_ids;
+  std::vector<std::pair<image_t, image_t>> replaced_by;
   std::vector<image_t> dirty_ids;
   const OnlineLoopCorrection* correction = nullptr;
   if (loop_closer_ && loop_closer_->IsLoopClosureActive() &&
@@ -624,16 +630,15 @@ bool OnlineIncrementalMapper::ProcessImpl(
   // a cell replaces the older ones. Replaced frames are reported as removed
   // and redundant: the newer pass re-observes the cell and clears whatever
   // changed, so the dense map keeps their depth unless configured otherwise.
-  const std::vector<image_t> replaced_ids =
-      correction == nullptr
-          ? mapper_->EnforceSpatialCapacity(image_id)
-          : mapper_->EnforceSpatialCapacity(correction->variable_ids);
-  for (const image_t replaced_id : replaced_ids) {
+  replaced_by = correction == nullptr
+                    ? mapper_->EnforceSpatialCapacity(image_id)
+                    : mapper_->EnforceSpatialCapacity(correction->variable_ids);
+  for (const auto& [replaced_id, anchor_id] : replaced_by) {
+    (void)anchor_id;
     matcher_->ForgetImage(replaced_id);
-    removed_ids.push_back(replaced_id);
   }
 
-  WriteMappingResult(image_id, removed_ids, dirty_ids, mapping_result);
+  WriteMappingResult(image_id, replaced_by, dirty_ids, mapping_result);
   if (mapping_result != nullptr) {
     mapping_result->lba_variable_ids = std::move(lba_variable_ids);
   }

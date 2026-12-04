@@ -4,6 +4,7 @@
 #include <cctype>
 #include <string>
 
+#include "dense_mapper/backend/occupancy/occupancy_map.h"
 #include "dense_mapper/backend/tsdf/tsdf_map.h"
 #include "utils/print.h"
 
@@ -31,6 +32,11 @@ std::unique_ptr<MapBackend> CreateMapBackend(const DenseConfig &config, FrameSto
   if (type.empty() || type == "tsdf")
   {
     return std::make_unique<TsdfMap>(config, std::move(frame_store), map_dir / "dense" / "tsdf");
+  }
+  if (type == "occupancy2d" || type == "occupancy")
+  {
+    return std::make_unique<OccupancyMap>(config, std::move(frame_store),
+                                          map_dir / "dense" / "occupancy");
   }
   PRINT_WARNING("[DENSE]: unknown dense_map_type '%s', using tsdf\n", config.map_type.c_str());
   return std::make_unique<TsdfMap>(config, std::move(frame_store), map_dir / "dense" / "tsdf");

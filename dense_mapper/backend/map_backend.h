@@ -25,6 +25,9 @@ struct MapJob
   std::vector<uint32_t> removed_ids;
   /// The subset of removed_ids dropped only for redundancy.
   std::vector<uint32_t> redundant_ids;
+  /// (removed_id, kept_anchor_id) for grid replacements. The occupancy
+  /// backend merges the removed LocalGrid into the kept one.
+  std::vector<std::pair<uint32_t, uint32_t>> replaced_by;
   /// cam_from_world of the rectified camera.
   std::vector<std::pair<uint32_t, Rigid>> pose_updates;
   std::unique_ptr<DepthFrame> depth;

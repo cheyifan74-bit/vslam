@@ -45,12 +45,14 @@ public:
   /// Copies the keyframe and returns. Rectification and S²M² run on the dense
   /// thread, so the next keyframe is not blocked on the forward pass.
   /// redundant_ids: the subset of removed_ids dropped only for redundancy.
+  /// replaced_by: (removed_id, kept_anchor_id) for grid replacements.
   /// pose_updates: current poses of any known keyframes (loop corrections and trackedIds()).
   /// Poses are cam_from_world of the (unrectified) left camera.
   void submit(uint32_t image_id, bool registered, const cv::Mat &left, const cv::Mat &right,
               const dense::Rigid &cam_from_world,
               const std::vector<uint32_t> &removed_ids,
               const std::vector<uint32_t> &redundant_ids,
+              const std::vector<std::pair<uint32_t, uint32_t>> &replaced_by,
               const std::vector<std::pair<uint32_t, dense::Rigid>> &pose_updates);
 
 private:

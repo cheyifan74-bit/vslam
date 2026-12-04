@@ -17,6 +17,7 @@ namespace vslam
     // Latched: late subscribers (RViz) get the last cloud without a periodic resend.
     pub_cloud_ = viz_nh.advertise<sensor_msgs::PointCloud2>("dense_cloud", 1, true);
     pub_submaps_ = viz_nh.advertise<visualization_msgs::MarkerArray>("dense_submaps", 1, true);
+    pub_grid_ = viz_nh.advertise<nav_msgs::OccupancyGrid>("map", 1, true);
   }
 
   void DenseVisualizer::onUpdate(std::shared_ptr<const DenseUpdate> update)
@@ -65,6 +66,17 @@ namespace vslam
       return;
     }
 
+    if (latest->grid)
+    {
+      publishOccupancy(*latest->grid);
+    }
+    const bool has_surface = !latest->submaps.empty() || !latest->changed.empty() ||
+                             !latest->removed.empty();
+    if (!has_surface)
+    {
+      return;
+    }
+
     publishSubmapMarkers(*latest, changed, removed);
 
     if (full_dirty)
@@ -72,6 +84,28 @@ namespace vslam
       pub_cloud_.publish(MakeDenseFullCloud(*latest, ros::Time::now()));
       last_full_build_ = now;
     }
+  }
+
+  void DenseVisualizer::publishOccupancy(const DenseOccupancyGrid &grid)
+  {
+    if (grid.revision == last_grid_revision_ || grid.width <= 0 || grid.height <= 0 ||
+        grid.data.empty())
+    {
+      return;
+    }
+    last_grid_revision_ = grid.revision;
+    nav_msgs::OccupancyGrid msg;
+    msg.header.stamp = ros::Time::now();
+    msg.header.frame_id = grid.frame_id;
+    msg.info.resolution = grid.resolution;
+    msg.info.width = static_cast<uint32_t>(grid.width);
+    msg.info.height = static_cast<uint32_t>(grid.height);
+    msg.info.origin.position.x = grid.origin_x;
+    msg.info.origin.position.y = grid.origin_y;
+    msg.info.origin.position.z = 0.0;
+    msg.info.origin.orientation.w = 1.0;
+    msg.data = grid.data;
+    pub_grid_.publish(msg);
   }
 
   void DenseVisualizer::publishSubmapMarkers(const DenseUpdate &latest, const std::unordered_set<uint32_t> &changed,

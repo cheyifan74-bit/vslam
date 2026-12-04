@@ -37,6 +37,7 @@ struct Job
   dense::StereoKeyframe keyframe;
   std::vector<uint32_t> removed_ids;
   std::vector<uint32_t> redundant_ids;
+  std::vector<std::pair<uint32_t, uint32_t>> replaced_by;
   std::vector<std::pair<uint32_t, Rigid>> pose_updates;
   /// Filled by the inference thread; null when no depth was built.
   std::unique_ptr<dense::DepthFrame> depth;
@@ -152,6 +153,7 @@ struct DenseMapper::Impl
     dense::MapJob map_job;
     map_job.removed_ids = std::move(job.removed_ids);
     map_job.redundant_ids = std::move(job.redundant_ids);
+    map_job.replaced_by = std::move(job.replaced_by);
     map_job.pose_updates.reserve(job.pose_updates.size());
     for (const auto &item : job.pose_updates)
     {
@@ -293,6 +295,7 @@ void DenseMapper::submit(const uint32_t image_id, const bool registered, const c
                          const cv::Mat &right, const Rigid &cam_from_world,
                          const std::vector<uint32_t> &removed_ids,
                          const std::vector<uint32_t> &redundant_ids,
+                         const std::vector<std::pair<uint32_t, uint32_t>> &replaced_by,
                          const std::vector<std::pair<uint32_t, Rigid>> &pose_updates)
 {
   if (!impl_->config.enabled || !impl_->started)
@@ -303,6 +306,7 @@ void DenseMapper::submit(const uint32_t image_id, const bool registered, const c
   job.submitted = Clock::now();
   job.removed_ids = removed_ids;
   job.redundant_ids = redundant_ids;
+  job.replaced_by = replaced_by;
   job.pose_updates = pose_updates;
   if (registered && impl_->estimator.ready() && !left.empty() && !right.empty())
   {

@@ -502,7 +502,7 @@ namespace vslam
       dense_mapper_->submit(image_id, mapping_result.registered, keyframe.image,
                             keyframe.image_right, dense_input.cam_from_world,
                             mapping_result.removed_ids, mapping_result.redundant_ids,
-                            dense_input.pose_updates);
+                            mapping_result.replaced_by, dense_input.pose_updates);
     }
 
     // 4. Capacity cull: a replaced keyframe is fully deleted (DB row, features,

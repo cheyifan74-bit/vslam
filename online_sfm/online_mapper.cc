@@ -1797,8 +1797,9 @@ bool OnlineMapper::RemoveKeyframe(const image_t image_id,
   return true;
 }
 
-std::vector<image_t> OnlineMapper::EnforceSpatialCapacity(const image_t image_id) {
-  std::vector<image_t> replaced;
+std::vector<std::pair<image_t, image_t>> OnlineMapper::EnforceSpatialCapacity(
+    const image_t image_id) {
+  std::vector<std::pair<image_t, image_t>> replaced;
   if (!options_.capacity_enabled || !initialized_ || !obs_manager_ ||
       options_.capacity_voxel_m <= 0.0 || options_.capacity_max_per_cell < 1 ||
       !reconstruction_->ExistsImage(image_id) ||
@@ -1844,9 +1845,12 @@ std::vector<image_t> OnlineMapper::EnforceSpatialCapacity(const image_t image_id
   // ones and the cell shows the latest pass over the scene.
   std::sort(members.begin(), members.end(), std::greater<image_t>());
   const size_t held = members.size();
+  // The newest kept keyframe of the cell is the pose anchor for every older
+  // frame it replaces. The occupancy map folds the removed local grid into it.
+  const image_t anchor = members.front();
   for (size_t i = keep; i < members.size(); ++i) {
     if (RemoveKeyframe(members[i], "grid", 0.0)) {
-      replaced.push_back(members[i]);
+      replaced.emplace_back(members[i], anchor);
     }
   }
   LOG(INFO) << "OnlineMapper: grid cell of keyframe " << image_id << " held "
@@ -1856,9 +1860,9 @@ std::vector<image_t> OnlineMapper::EnforceSpatialCapacity(const image_t image_id
   return replaced;
 }
 
-std::vector<image_t> OnlineMapper::EnforceSpatialCapacity(
+std::vector<std::pair<image_t, image_t>> OnlineMapper::EnforceSpatialCapacity(
     const std::vector<image_t>& image_ids) {
-  std::vector<image_t> replaced;
+  std::vector<std::pair<image_t, image_t>> replaced;
   // Newest first: the first frame processed defines its cell and removes the
   // older keyframes of it, which the later iterations then find pose-less.
   std::vector<image_t> ids = image_ids;
@@ -1869,7 +1873,7 @@ std::vector<image_t> OnlineMapper::EnforceSpatialCapacity(
         !reconstruction_->Image(id).HasPose()) {
       continue;
     }
-    const std::vector<image_t> removed = EnforceSpatialCapacity(id);
+    const auto removed = EnforceSpatialCapacity(id);
     replaced.insert(replaced.end(), removed.begin(), removed.end());
   }
   return replaced;

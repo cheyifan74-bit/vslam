@@ -109,9 +109,9 @@ mapper_local_map_max_desc_distance: 0.7    # SIFT L2 on unit descriptors
 mapper_local_map_max_ratio: 0.9            # best / second-best; >=1 disables
 mapper_scale_check_max_ratio: 2.0          # keypoint scale vs scale predicted from the point size (s*range/f); <=1 disables
 # Resumed maps: also project the points of previous-session KFs near the predicted pose
-mapper_local_map_spatial_num_images: 8     # <=0 disables
-mapper_local_map_spatial_max_distance_m: 2.0
-mapper_local_map_spatial_max_angle_deg: 45.0
+mapper_local_map_spatial_num_images: 15     # <=0 disables
+mapper_local_map_spatial_max_distance_m: 10.0
+mapper_local_map_spatial_max_angle_deg: 60.0
 # Local BA VIO relative-pose priors between window KFs
 mapper_ba_vio_prior_rot_sigma_deg: 1.0     # <=0 disables
 mapper_ba_vio_prior_trans_sigma_m: 0.02
@@ -120,7 +120,7 @@ mapper_ba_vio_prior_max_gap: 5             # only KFs at most this many ids apar
 mapper_ba_vio_gravity_sigma_deg: 0.3         # local / loop BA: roll+pitch tied to the VIO gravity; <=0 disables
 mapper_ba_fixed_min_points: 30          # LBA gauge = oldest window KF with >= this many 3D points; 0 = oldest
 mapper_ba_loop_max_num_iterations: 50      # loop BA over the corrected chain (local BA uses 10)
-mapper_ba_num_threads: 1                   # Ceres threads for local/loop BA; <=0 = all cores (hurts VIO)
+mapper_ba_num_threads: 4                   # Ceres threads for local/loop BA; <=0 = all cores (hurts VIO)
 mapper_ba_loop_pose_prior_rot_sigma_deg: 2.0   # loop BA: chain frames tied to their pose-graph pose; <=0 disables
 mapper_ba_loop_pose_prior_trans_sigma_m: 0.05
 mapper_ba_loop_min_point_track_length: 3       # loop BA: shorter tracks held constant; <=0 disables
@@ -145,7 +145,7 @@ loop_mixvpr_engine_path: "/home/cyf/vslam_ws/src/vslam/data/models/mixvpr_resnet
 loop_mixvpr_use_gpu: true
 loop_mixvpr_gpu_index: "-1"    # -1 = auto (CUDA device 0), or 0 / 1 / ...
 loop_cooldown_num_images: 5
-loop_min_frame_gap: 50            # candidates must be >= this many keyframes older than the query
+loop_min_frame_gap: 20            # candidates must be >= this many keyframes older than the query
 loop_max_distance: 30.0        # meters; <=0 disables the distance gate
 loop_max_view_angle_deg: 360.0  # optical-axis angle; <=0 disables
 loop_min_mixvpr_score: 0.40     # MixVPR cosine after L2; <=0 disables
@@ -192,7 +192,24 @@ loop_reloc_min_inliers: 80            # PnP inliers to accept the relocalization
 loop_reloc_max_rot_vs_essential_deg: 3.0   # PnP vs essential rotation; <=0 disables
 
 dense_enabled: true
-dense_map_type: tsdf                    # map backend: tsdf (future: occupancy2d)
+dense_map_type: occupancy2d                    # map backend tsdf | occupancy2d
+# 2D occupancy backend (dense_map_type occupancy2d)
+dense_occ_cell_size_m: 0.05
+dense_occ_range_min_m: 0.2
+dense_occ_range_max_m: 5.0
+dense_occ_pixel_stride: 2
+dense_occ_ray_tracing: true
+dense_occ_auto_ground: true
+dense_occ_ground_z: 0.0
+dense_occ_min_obstacle_height_m: 0.10
+dense_occ_max_obstacle_height_m: 1.50
+dense_occ_hit_log_odds: 0.85
+dense_occ_miss_log_odds: 0.40
+dense_occ_min_log_odds: -2.0
+dense_occ_max_log_odds: 3.5
+dense_occ_publish_period_s: 1.0
+dense_occ_save_period_s: 10.0
+dense_occ_use_saved_map: true
 dense_num_threads: 2                     # OpenMP threads for TSDF fuse/rebuild; <=0 = all cores (hurts VIO)
 dense_engine_path: "/home/cyf/vslam_ws/src/vslam/data/models/S2M2_M_768_480_fp16.engine"
 dense_rect_width: 768

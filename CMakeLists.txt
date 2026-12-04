@@ -262,6 +262,9 @@ add_library(vslam_dense STATIC
   dense_mapper/backend/tsdf/tsdf_map_rebuild.cpp
   dense_mapper/backend/tsdf/tsdf_map_publish.cpp
   dense_mapper/backend/tsdf/tsdf_map_storage.cpp
+  dense_mapper/backend/occupancy/local_grid.cpp
+  dense_mapper/backend/occupancy/occupancy_grid.cpp
+  dense_mapper/backend/occupancy/occupancy_map.cpp
   dense_mapper/backend/map_factory.cpp
   dense_mapper/dense_mapper.cpp
 )

@@ -88,6 +88,9 @@ namespace vslam
   struct MapperConfig
   {
     int min_num_inliers = 15;
+    int init_min_points = 50;
+    double init_min_tri_angle_deg = 5.0;
+    double init_min_baseline_m = 0.3;
     int abs_pose_min_num_inliers = 50;
     double abs_pose_max_error = 1.0;
     double abs_pose_min_inlier_ratio = 0.25;
@@ -172,6 +175,7 @@ namespace vslam
     double max_correction_m = 3.0;
     double max_correction_deg = 20.0;
     int pose_graph_min_covis = 50;
+    int pose_graph_covis_max_per_node = 4;
     bool pose_graph_4dof = true;
     bool pose_graph_vio_odometry = false;
     double pose_graph_odom_rot_sigma_deg = 1.0;

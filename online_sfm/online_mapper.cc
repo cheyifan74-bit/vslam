@@ -854,7 +854,15 @@ image_t OnlineMapper::FindInitPartner(const image_t image_id) const {
   if (!database_cache_->CorrespondenceGraph()) {
     return kInvalidImageId;
   }
-  image_t best_id = kInvalidImageId;
+  const auto current_prior = pose_priors_.find(image_id);
+  if (current_prior == pose_priors_.end()) {
+    return kInvalidImageId;
+  }
+  const Eigen::Vector3d current_center =
+      current_prior->second.TgtOriginInSrc();
+  // Newest first, but the baseline gate decides: the most recent frame is
+  // usually a few centimetres away, which triangulates almost nothing.
+  std::vector<image_t> candidates;
   const auto graph = database_cache_->CorrespondenceGraph();
   for (const auto& [prev_id, image] : database_cache_->Images()) {
     (void)image;
@@ -868,11 +876,53 @@ image_t OnlineMapper::FindInitPartner(const image_t image_id) const {
         static_cast<point2D_t>(options_.min_num_inliers)) {
       continue;
     }
-    if (best_id == kInvalidImageId || prev_id > best_id) {
-      best_id = prev_id;
+    candidates.push_back(prev_id);
+  }
+  std::sort(candidates.begin(), candidates.end(), std::greater<image_t>());
+  for (const image_t prev_id : candidates) {
+    const Eigen::Vector3d prev_center =
+        pose_priors_.at(prev_id).TgtOriginInSrc();
+    if ((prev_center - current_center).norm() >= options_.init_min_baseline_m) {
+      return prev_id;
     }
   }
-  return best_id;
+  return kInvalidImageId;
+}
+
+bool OnlineMapper::InitGeometryOk(const image_t partner_id,
+                                  const image_t image_id) const {
+  const Eigen::Vector3d center1 =
+      reconstruction_->Image(partner_id).ProjectionCenter();
+  const Eigen::Vector3d center2 =
+      reconstruction_->Image(image_id).ProjectionCenter();
+  std::vector<double> angles;
+  angles.reserve(reconstruction_->NumPoints3D());
+  for (const auto& [point3D_id, point3D] : reconstruction_->Points3D()) {
+    (void)point3D_id;
+    angles.push_back(
+        CalculateTriangulationAngle(center1, center2, point3D.xyz));
+  }
+  const size_t num_points = angles.size();
+  if (num_points < static_cast<size_t>(std::max(options_.init_min_points, 1))) {
+    LOG(INFO) << "OnlineMapper: init rejected, pair " << partner_id << "-"
+              << image_id << " points3D=" << num_points << " < "
+              << options_.init_min_points;
+    return false;
+  }
+  std::nth_element(angles.begin(),
+                   angles.begin() + num_points / 2,
+                   angles.end());
+  const double median_deg = RadToDeg(angles[num_points / 2]);
+  if (median_deg < options_.init_min_tri_angle_deg) {
+    LOG(INFO) << "OnlineMapper: init rejected, pair " << partner_id << "-"
+              << image_id << " median tri angle=" << median_deg << " deg < "
+              << options_.init_min_tri_angle_deg;
+    return false;
+  }
+  LOG(INFO) << "OnlineMapper: init geometry ok, pair " << partner_id << "-"
+            << image_id << " points3D=" << num_points
+            << " median tri angle=" << median_deg << " deg";
+  return true;
 }
 
 bool OnlineMapper::LoadSparseMap(
@@ -1019,6 +1069,16 @@ bool OnlineMapper::TryInitialize(const image_t image_id) {
                  << partner_id << "-" << image_id;
     UnregisterFrame(partner_id);
     UnregisterFrame(image_id);
+    return true;
+  }
+  if (!InitGeometryOk(partner_id, image_id)) {
+    // Keep waiting: the next frames try a partner with more parallax. The
+    // gauge is only fixed once the pair constrains the geometry.
+    UnregisterFrame(partner_id);
+    UnregisterFrame(image_id);
+    if (reconstruction_->NumPoints3D() > 0) {
+      reconstruction_->DeleteAllPoints2DAndPoints3D();
+    }
     return true;
   }
   // AdjustLocalBundle(image_id);

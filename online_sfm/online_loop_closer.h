@@ -107,6 +107,10 @@ struct OnlineLoopCloserOptions {
   double max_correction_deg = 20.0;
   // Covisibility edges in the pose graph need at least this many shared points.
   int pose_graph_min_covis = 50;
+  // Each optimized frame keeps only its strongest covisibility edges. Either
+  // endpoint nominating a pair is enough, and a pair is added once. <=0 keeps
+  // every pair above pose_graph_min_covis. Edges to fixed frames are not capped.
+  int pose_graph_covis_max_per_node = 4;
   // x, y, z + yaw per node (roll / pitch observable from the IMU). The map
   // world frame must be the gravity-aligned VIO frame (+z up).
   bool pose_graph_4dof = true;

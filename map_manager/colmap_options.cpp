@@ -63,6 +63,9 @@ namespace vslam
   {
     colmap::OnlineMapperOptions options;
     options.min_num_inliers = cfg.min_num_inliers;
+    options.init_min_points = cfg.init_min_points;
+    options.init_min_tri_angle_deg = cfg.init_min_tri_angle_deg;
+    options.init_min_baseline_m = cfg.init_min_baseline_m;
     options.abs_pose_min_num_inliers = cfg.abs_pose_min_num_inliers;
     options.abs_pose_max_error = cfg.abs_pose_max_error;
     options.abs_pose_min_inlier_ratio = cfg.abs_pose_min_inlier_ratio;
@@ -148,6 +151,7 @@ namespace vslam
     options.max_correction_m = cfg.max_correction_m;
     options.max_correction_deg = cfg.max_correction_deg;
     options.pose_graph_min_covis = cfg.pose_graph_min_covis;
+    options.pose_graph_covis_max_per_node = cfg.pose_graph_covis_max_per_node;
     options.pose_graph_4dof = cfg.pose_graph_4dof;
     options.pose_graph_vio_odometry = cfg.pose_graph_vio_odometry;
     options.pose_graph_odom_rot_sigma_deg = cfg.pose_graph_odom_rot_sigma_deg;
@@ -214,6 +218,9 @@ namespace vslam
   void MapperConfig::load(ConfigReader &reader)
   {
     reader.read("mapper_min_num_inliers", min_num_inliers);
+    reader.read("mapper_init_min_points", init_min_points);
+    reader.read("mapper_init_min_tri_angle_deg", init_min_tri_angle_deg);
+    reader.read("mapper_init_min_baseline_m", init_min_baseline_m);
     reader.read("mapper_abs_pose_min_num_inliers", abs_pose_min_num_inliers);
     reader.read("mapper_abs_pose_max_error", abs_pose_max_error);
     reader.read("mapper_abs_pose_min_inlier_ratio", abs_pose_min_inlier_ratio);
@@ -291,6 +298,7 @@ namespace vslam
     reader.read("loop_max_correction_m", max_correction_m);
     reader.read("loop_max_correction_deg", max_correction_deg);
     reader.read("loop_pose_graph_min_covis", pose_graph_min_covis);
+    reader.read("loop_pose_graph_covis_max_per_node", pose_graph_covis_max_per_node);
     reader.read("loop_pose_graph_4dof", pose_graph_4dof);
     reader.read("loop_pose_graph_vio_odometry", pose_graph_vio_odometry);
     reader.read("loop_pose_graph_odom_rot_sigma_deg", pose_graph_odom_rot_sigma_deg);

@@ -42,7 +42,9 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -448,25 +450,24 @@ bool OnlineLoopCloser::CorrectLoop(Reconstruction& reconstruction,
   }
   size_t num_covis_edges = 0;
   size_t num_old_covis_edges = 0;
+  // Pairs inside the optimized region. Each frame nominates its strongest
+  // partners; a pair is one edge when either end nominates it. The shared-point
+  // count only chooses which pairs survive. It does not tighten the sigma,
+  // because every such edge is the same map pose written out again.
+  std::map<std::pair<image_t, image_t>, int> covis_pairs;
+  const size_t covis_cap =
+      options_.pose_graph_covis_max_per_node > 0
+          ? static_cast<size_t>(options_.pose_graph_covis_max_per_node)
+          : std::numeric_limits<size_t>::max();
   for (const image_t id : variable_ids) {
+    std::vector<std::pair<int, image_t>> inner;
     for (const auto& [other_id, count] :
          CountCovisibilityPoints(id, reconstruction)) {
       if (count < options_.pose_graph_min_covis) {
         continue;
       }
-      // More shared points, tighter edge; at most 2x tighter than odometry.
-      const double covis_scale = std::clamp(
-          std::sqrt(static_cast<double>(std::max(options_.pose_graph_min_covis, 1)) /
-                    static_cast<double>(count)),
-          0.5,
-          1.0);
       if (variable_set.count(other_id) > 0) {
-        if (other_id <= id) {
-          continue;
-        }
-        edges.push_back(
-            MakeOdometryEdge(id, other_id, Rel(id, other_id), covis_scale));
-        ++num_covis_edges;
+        inner.emplace_back(count, other_id);
         continue;
       }
       if (other_id > current_id || !reconstruction.ExistsImage(other_id) ||
@@ -476,11 +477,26 @@ bool OnlineLoopCloser::CorrectLoop(Reconstruction& reconstruction,
       if (poses_old.count(other_id) == 0) {
         poses_old[other_id] = reconstruction.Image(other_id).CamFromWorld();
       }
+      // Not capped: these edges tie the optimized region to the fixed map.
       fixed_ids.insert(other_id);
-      edges.push_back(
-          MakeOdometryEdge(other_id, id, Rel(other_id, id), covis_scale));
+      edges.push_back(MakeOdometryEdge(other_id, id, Rel(other_id, id), 1.0));
       ++num_old_covis_edges;
     }
+    std::sort(inner.begin(), inner.end(), std::greater<>());
+    if (inner.size() > covis_cap) {
+      inner.resize(covis_cap);
+    }
+    for (const auto& [count, other_id] : inner) {
+      covis_pairs.emplace(
+          std::make_pair(std::min(id, other_id), std::max(id, other_id)),
+          count);
+    }
+  }
+  for (const auto& [pair, count] : covis_pairs) {
+    (void)count;
+    edges.push_back(
+        MakeOdometryEdge(pair.first, pair.second, Rel(pair.first, pair.second), 1.0));
+    ++num_covis_edges;
   }
   // Freeze the PnP relative pose against the loop frame's pre-correction pose.
   // Later graphs replay this measurement; they do not rebuild it from poses.

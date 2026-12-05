@@ -56,6 +56,14 @@ namespace colmap {
 
 struct OnlineMapperOptions {
   int min_num_inliers = 15;
+  // Initialization is accepted only when the first pair is well constrained:
+  // enough triangulated points and enough parallax between the two frames.
+  // Otherwise both frames are rolled back and initialization waits for a
+  // better pair. The partner must also be at least init_min_baseline_m apart
+  // according to the VIO prior.
+  int init_min_points = 50;
+  double init_min_tri_angle_deg = 5.0;
+  double init_min_baseline_m = 0.3;
   int abs_pose_min_num_inliers = 50;
   double abs_pose_max_error = 1.0;
   double abs_pose_min_inlier_ratio = 0.25;
@@ -312,6 +320,9 @@ class OnlineMapper {
                            bool jumped,
                            bool reverted) const;
   image_t FindInitPartner(image_t image_id) const;
+  // True when the freshly triangulated init pair has enough points with enough
+  // parallax to fix the gauge.
+  bool InitGeometryOk(image_t partner_id, image_t image_id) const;
   // Id distance with culled keyframes skipped, so gap thresholds count the
   // keyframes that still exist.
   image_t KeyframeGap(image_t id_i, image_t id_j) const;
